@@ -103,45 +103,6 @@ class _VideoFullscreenScreenState extends State<VideoFullscreenScreen> {
                           ),
                         ),
                         Positioned(
-                          right: context.s(compact ? 16 : 32),
-                          bottom: context.s(compact ? 16 : 32),
-                          child: Material(
-                            color: AppColors.folderCardSurface,
-                            borderRadius: BorderRadius.circular(context.s(16)),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(
-                                context.s(16),
-                              ),
-                              onTap: context.read<VideoCubit>().cycleAspectMode,
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: context.s(16),
-                                  vertical: context.s(12),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.aspect_ratio,
-                                      color: AppColors.textPrimary,
-                                      size: context.s(22),
-                                    ),
-                                    SizedBox(width: context.s(8)),
-                                    Text(
-                                      'Video: ${state.aspectMode.label}',
-                                      style: TextStyle(
-                                        color: AppColors.textPrimary,
-                                        fontSize: context.fs(14),
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Positioned(
                           left: context.s(compact ? 16 : 32),
                           top: context.s(compact ? 28 : 47),
                           right: context.s(compact ? 130 : 240),

@@ -70,7 +70,7 @@ class VideoState extends Equatable {
     this.duration = Duration.zero,
     this.isMuted = false,
     this.isFullscreenActive = false,
-    this.aspectMode = VideoAspectMode.fit,
+    this.aspectMode = VideoAspectMode.fill,
     this.isShuffle = false,
     this.repeatMode = VideoRepeatMode.off,
     this.libraryMode = VideoLibraryMode.folders,

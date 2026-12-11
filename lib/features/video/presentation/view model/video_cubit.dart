@@ -33,6 +33,7 @@ class VideoCubit extends Cubit<VideoState> {
   Duration _pendingSavedPosition = Duration.zero;
   final Map<String, VideoItemEntity> _cachedCatalogById = {};
   bool _catalogHydrated = false;
+  Timer? _persistTimer;
   bool _audioSessionConfigured = false;
   final Set<String> _inFlightPriorityVideoIds = <String>{};
   VoidCallback? onDelayedUsbVideoRestored;
@@ -114,10 +115,20 @@ class VideoCubit extends Cubit<VideoState> {
     return merged;
   }
 
+  // Serializing up to 1500 entries is heavy for the UI isolate, so batch it:
+  // many enrichment updates collapse into one write instead of one per batch.
   void _persistCatalogSnapshot(List<VideoItemEntity> videos) {
     for (final v in videos) {
       _cachedCatalogById[v.id] = v;
     }
+    if (_cachedCatalogById.isEmpty) return;
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(seconds: 3), _flushCatalogSnapshot);
+  }
+
+  void _flushCatalogSnapshot() {
+    _persistTimer?.cancel();
+    _persistTimer = null;
     if (_cachedCatalogById.isEmpty) return;
     final serialized = _cachedCatalogById.values
         .take(1500)
@@ -177,10 +188,6 @@ class VideoCubit extends Cubit<VideoState> {
   void setFullscreenActive(bool active) {
     if (state.isFullscreenActive == active) return;
     emit(state.copyWith(isFullscreenActive: active));
-  }
-
-  void cycleAspectMode() {
-    emit(state.copyWith(aspectMode: state.aspectMode.next));
   }
 
   void setLibraryMode(VideoLibraryMode mode) {
@@ -404,8 +411,8 @@ class VideoCubit extends Cubit<VideoState> {
     }
     if (pending.isEmpty) return;
 
-    const batchSize = 4;
-    for (var i = 0; i < pending.length; i += batchSize) {
+    var i = 0;
+    while (i < pending.length) {
       if (isClosed || generation != _scanGeneration) return;
 
       // Avoid competing with active hardware video decode setup on USB 2.0.
@@ -416,8 +423,12 @@ class VideoCubit extends Cubit<VideoState> {
       }
       if (isClosed || generation != _scanGeneration) return;
 
-      final end = min(i + batchSize, pending.length);
+      // While a video plays, trickle one item at a time so metadata/thumbnail
+      // I/O and UI rebuilds do not starve the decoder (stutter on slow USB/CPU).
+      final playing = state.isPlaying;
+      final end = min(i + (playing ? 1 : 4), pending.length);
       final batch = pending.sublist(i, end);
+      i = end;
       final detailsById = await _systemDevice.extractMediaDetailsBatch(
         batch
             .map(
@@ -464,14 +475,12 @@ class VideoCubit extends Cubit<VideoState> {
         );
       }
 
-      if (isClosed || generation != _scanGeneration || updates.isEmpty) {
-        continue;
-      }
-      _applyEnrichedVideoMap(updates);
+      if (isClosed || generation != _scanGeneration) return;
+      if (updates.isNotEmpty) _applyEnrichedVideoMap(updates);
 
-      if (i + batchSize < pending.length) {
+      if (i < pending.length) {
         await Future<void>.delayed(
-          Duration(milliseconds: state.isPlaying ? 60 : 12),
+          Duration(milliseconds: playing ? 1500 : 12),
         );
       }
     }
@@ -652,8 +661,9 @@ class VideoCubit extends Cubit<VideoState> {
     VideoItemEntity video, {
     List<VideoItemEntity>? queue,
   }) async {
-    await _storage.setLastPlaybackType('video');
-    await _storage.setResumePlaybackOnStartup(true);
+    // Start decoding first; these prefs writes must not delay playback.
+    unawaited(_storage.setLastPlaybackType('video'));
+    unawaited(_storage.setResumePlaybackOnStartup(true));
     final nextQueue =
         queue ?? (state.queue.isNotEmpty ? state.queue : state.videos);
     emit(
@@ -665,19 +675,21 @@ class VideoCubit extends Cubit<VideoState> {
       ),
     );
     _pendingSavedVideoId = null;
-    await _storage.setLastVideoId(video.id);
-    await _storage.setLastVideoPositionSec(0);
-    unawaited(_enrichPriorityVideos([video]));
+    unawaited(_storage.setLastVideoId(video.id));
+    unawaited(_storage.setLastVideoPositionSec(0));
 
     await _prepareController(video, autoPlay: true);
+    // Metadata/thumbnail extraction only after playback started, so it does not
+    // compete with decoder start-up for USB/disk I/O.
+    unawaited(_enrichPriorityVideos([video]));
   }
 
   Future<void> resumeLastPlayback() async {
     final video = state.currentVideo;
     if (video == null) return;
     if (_controller?.value.isPlaying == true) return;
-    await _storage.setLastPlaybackType('video');
-    await _storage.setResumePlaybackOnStartup(true);
+    unawaited(_storage.setLastPlaybackType('video'));
+    unawaited(_storage.setResumePlaybackOnStartup(true));
     await _prepareController(
       video,
       autoPlay: true,
@@ -814,11 +826,6 @@ class VideoCubit extends Cubit<VideoState> {
         duration: realDuration,
         resolutionLabel: resLabel,
       );
-      final updatedVideos = state.videos
-          .map((v) => v.id == enriched.id ? enriched : v)
-          .toList();
-
-      _persistCatalogSnapshot(updatedVideos);
 
       controller.addListener(_onControllerTick);
 
@@ -833,8 +840,6 @@ class VideoCubit extends Cubit<VideoState> {
           duration: realDuration,
           position: controller.value.position,
           currentVideo: enriched,
-          videos: updatedVideos,
-          folders: _groupFolders(updatedVideos),
         ),
       );
 
@@ -847,6 +852,8 @@ class VideoCubit extends Cubit<VideoState> {
           );
         }
       }
+      // Catalog regroup/persist is not needed to start playback; do it afterwards.
+      _applyEnrichedVideoMap({enriched.id: enriched});
     } catch (_) {
       emit(
         state.copyWith(
@@ -917,13 +924,13 @@ class VideoCubit extends Cubit<VideoState> {
 
     if (c.value.isPlaying) {
       await c.pause();
-      await _storage.setLastVideoPositionSec(c.value.position.inSeconds);
       emit(state.copyWith(isPlaying: false));
       _syncNativePlaybackNotification(playingOverride: false);
-      await _storage.setResumePlaybackOnStartup(false);
+      unawaited(_storage.setLastVideoPositionSec(c.value.position.inSeconds));
+      unawaited(_storage.setResumePlaybackOnStartup(false));
     } else {
-      await _storage.setLastPlaybackType('video');
-      await _storage.setResumePlaybackOnStartup(true);
+      unawaited(_storage.setLastPlaybackType('video'));
+      unawaited(_storage.setResumePlaybackOnStartup(true));
       await c.play();
       emit(state.copyWith(isPlaying: true));
       _syncNativePlaybackNotification(playingOverride: true);
@@ -1031,7 +1038,7 @@ class VideoCubit extends Cubit<VideoState> {
         ? maxDur
         : (target < Duration.zero ? Duration.zero : target);
     emit(state.copyWith(position: clamped));
-    await _storage.setLastVideoPositionSec(clamped.inSeconds);
+    unawaited(_storage.setLastVideoPositionSec(clamped.inSeconds));
     await _controller?.seekTo(clamped);
   }
 
@@ -1044,6 +1051,7 @@ class VideoCubit extends Cubit<VideoState> {
 
   @override
   Future<void> close() async {
+    if (_persistTimer?.isActive ?? false) _flushCatalogSnapshot();
     await _systemVolumeSub?.cancel();
     _controller?.removeListener(_onControllerTick);
     await _controller?.dispose();
