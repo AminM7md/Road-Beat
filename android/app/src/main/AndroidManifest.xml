@@ -117,6 +117,21 @@
 
     <queries>
         <package android:name="com.android.bluetooth" />
+        <package android:name="com.syu.ms" />
+        <package android:name="com.syu.bt" />
+        <package android:name="com.car.bluetooth" />
+        <package android:name="com.car.bt" />
+        <package android:name="com.bt.btstack" />
+        <package android:name="com.actions.bluetooth" />
+        <package android:name="com.goodocom.gocsdk" />
+        <package android:name="com.blink.bt" />
+        <package android:name="com.rockchip.bluetooth" />
+        <package android:name="com.tw.bt" />
+        <package android:name="com.ts.bt" />
+        <package android:name="com.autochips.bluetooth" />
+        <intent>
+            <action android:name="com.syu.ms.toolkit" />
+        </intent>
         <intent>
             <action android:name="android.media.browse.MediaBrowserService" />
         </intent>

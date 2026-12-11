@@ -974,6 +974,25 @@ class VideoCubit extends Cubit<VideoState> {
     }
   }
 
+  /// Pauses local video and releases Android AudioSession focus for Bluetooth A2DP.
+  Future<void> suspendForBluetooth() async {
+    final c = _controller;
+    if (c != null && c.value.isInitialized && c.value.isPlaying) {
+      await c.pause();
+      await _storage.setLastVideoPositionSec(c.value.position.inSeconds);
+      await _storage.setResumePlaybackOnStartup(false);
+    }
+    if (state.isPlaying) {
+      emit(state.copyWith(isPlaying: false));
+    }
+    if (enablePlatformPlayer && _audioSessionConfigured) {
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(false);
+      } catch (_) {}
+    }
+  }
+
   Future<void> playNext() async {
     final list = state.queue.isNotEmpty ? state.queue : state.videos;
     if (list.isEmpty) return;

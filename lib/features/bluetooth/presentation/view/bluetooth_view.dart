@@ -192,9 +192,25 @@ class BluetoothView extends StatelessWidget {
     return BlocBuilder<BluetoothCubit, BluetoothState>(
       builder: (context, state) {
         final compact = context.isCompact;
+        final musicTracks = context.select<MusicCubit, List<dynamic>>(
+          (c) => c.state.tracks,
+        );
+        String? fallbackLocalArt;
+        if ((state.artworkPath == null || state.artworkPath!.isEmpty) &&
+            state.title != null &&
+            state.title!.trim().isNotEmpty) {
+          final needle = state.title!.trim().toLowerCase();
+          for (final item in musicTracks) {
+            if (item.hasOwnArtwork == true &&
+                item.title.toString().trim().toLowerCase() == needle) {
+              fallbackLocalArt = item.artworkPath as String?;
+              break;
+            }
+          }
+        }
         final artwork = RepaintBoundary(
           child: MediaArtworkWidget(
-            filePath: state.artworkPath,
+            filePath: state.artworkPath ?? fallbackLocalArt,
             type: MediaArtworkType.bluetooth,
             titleSeed: state.title ?? state.deviceName ?? 'Bluetooth',
             borderRadius: BorderRadius.circular(context.s(22)),
@@ -636,10 +652,12 @@ class _BluetoothInfoPanel extends StatelessWidget {
                   iconSize: dense ? 20 : (tightButtons ? 24 : 28),
                   size: dense ? 48 : (tightButtons ? 60 : 88),
                   background: AppColors.accentButton,
-                  onTap: () {
-                    context.read<MusicCubit>().pauseIfPlaying();
-                    context.read<VideoCubit>().pauseIfPlaying();
-                    cubit.togglePlayPause();
+                  onTap: () async {
+                    await context.read<MusicCubit>().suspendForBluetooth();
+                    if (!context.mounted) return;
+                    await context.read<VideoCubit>().suspendForBluetooth();
+                    if (!context.mounted) return;
+                    await cubit.togglePlayPause();
                   },
                 ),
                 AppIconButton(

@@ -49,6 +49,7 @@ class AppIconButton extends StatelessWidget {
         color: background ?? Colors.transparent,
         shape: shape,
         child: InkWell(
+          enableFeedback: false,
           customBorder: shape,
           onTap: onTap,
           child: SizedBox(

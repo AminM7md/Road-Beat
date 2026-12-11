@@ -51,6 +51,7 @@ class BluetoothAudioBridge(
     private val mainHandler: Handler,
     private val onPushEvent: (Map<String, Any?>) -> Unit,
     private val onYieldLocalMediaSession: (Boolean) -> Unit,
+    private val onHardwareVolumeChanged: () -> Unit,
 ) {
     companion object {
         private const val PROFILE_A2DP_SINK = 11
@@ -73,13 +74,27 @@ class BluetoothAudioBridge(
             "a2dp",
             "btaudio",
             "btmusic",
+            "btstack",
+            "car.bt",
+            "gocsdk",
+            "blink",
             "syu.bt",
             "tw.bt",
             "ts.bt",
             "autochips",
             "microntek",
+            "hzbhd",
+            "xyauto",
+            "haudio",
         )
     }
+
+    val fytBridge = FytMcuAudioBridge(
+        context = activity,
+        mainHandler = mainHandler,
+        onBtStateChanged = { pushBluetoothState(force = true) },
+        onVolumeChanged = onHardwareVolumeChanged,
+    )
 
     private val btExecutor = Executors.newSingleThreadExecutor()
     private val profileProxies = HashMap<Int, BluetoothProfile>()
@@ -98,6 +113,10 @@ class BluetoothAudioBridge(
 
     @Volatile
     private var bluetoothTabActive = false
+    @Volatile
+    private var localMediaPlaying = false
+    @Volatile
+    private var halBtChannelEntered = false
     @Volatile
     private var a2dpSinkStreaming = false
     @Volatile
@@ -132,6 +151,7 @@ class BluetoothAudioBridge(
         get() = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     fun start() {
+        fytBridge.start()
         registerBluetoothReceiver()
         openProfileProxies()
         registerMediaSessionWatcher()
@@ -140,6 +160,9 @@ class BluetoothAudioBridge(
     }
 
     fun stop() {
+        stopA2dpAudioGateKeepAlive()
+        exitHalBtChannelIfNeeded()
+        fytBridge.stop()
         unregisterBluetoothReceiver()
         unregisterMediaSessionWatcher()
         detachActiveController()
@@ -153,33 +176,55 @@ class BluetoothAudioBridge(
     }
 
     fun onResume() {
+        fytBridge.start()
         registerMediaSessionWatcher()
         if (mediaBrowser?.isConnected != true) {
             connectBluetoothMediaBrowser()
         }
         refreshActiveController()
+        if (!localMediaPlaying && (bluetoothTabActive || isCurrentlyPlaying())) {
+            activateBluetoothAudioGate()
+        }
         pushBluetoothState(force = true)
+    }
+
+    fun onLocalMediaPlayingChanged(playing: Boolean) {
+        localMediaPlaying = playing
+        fytBridge.onLocalMediaPlayingChanged(playing)
+        if (playing) {
+            bluetoothTabActive = false
+            stopA2dpAudioGateKeepAlive()
+            exitHalBtChannelIfNeeded()
+        }
     }
 
     fun onNotificationListenerChanged() {
         mainHandler.post {
             registerMediaSessionWatcher()
             refreshActiveController()
+            if (!localMediaPlaying && (bluetoothTabActive || isCurrentlyPlaying())) {
+                activateBluetoothAudioGate()
+            }
             pushBluetoothState(force = true)
         }
     }
 
     fun setBluetoothAudioActive(active: Boolean) {
         bluetoothTabActive = active
+        fytBridge.setBluetoothTabActive(active)
         if (active) {
+            localMediaPlaying = false
             cancelDiscoveryQuietly()
-            ensureCleanA2dpAudioRouting()
             onYieldLocalMediaSession(true)
             if (mediaBrowser?.isConnected != true) {
                 connectBluetoothMediaBrowser()
             }
             refreshActiveController()
+            activateBluetoothAudioGate()
+            startA2dpAudioGateKeepAlive()
         } else if (!isCurrentlyPlaying()) {
+            stopA2dpAudioGateKeepAlive()
+            exitHalBtChannelIfNeeded()
             onYieldLocalMediaSession(false)
         }
         pushBluetoothState(force = true)
@@ -239,8 +284,102 @@ class BluetoothAudioBridge(
                     }
                 }
             }
+            // Ensure Road Beat's own UID holds zero competing AudioFocus so com.android.bluetooth's
+            // A2dpSinkStreamHandler keeps AUDIOFOCUS_GAIN and informAudioTrackGain(1.0f).
+            @Suppress("DEPRECATION")
+            runCatching { am.abandonAudioFocus(null) }
+
+            // Unmute STREAM_MUSIC if it was soft-muted while volume index > 0.
+            if (am.isStreamMute(AudioManager.STREAM_MUSIC) &&
+                am.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
+            ) {
+                runCatching {
+                    am.adjustStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_UNMUTE,
+                        0,
+                    )
+                }
+            }
         } catch (_: Throwable) {
         }
+    }
+
+    private fun enterHalBtChannelIfSupported() {
+        if (halBtChannelEntered || fytBridge.isConnectedToFytService) return
+        try {
+            val probe = audioManager.getParameters("av_channel")
+            if (!probe.isNullOrBlank() && probe.contains("av_channel")) {
+                audioManager.setParameters("av_channel_enter=bt")
+                halBtChannelEntered = true
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun exitHalBtChannelIfNeeded() {
+        if (!halBtChannelEntered) return
+        halBtChannelEntered = false
+        runCatching { audioManager.setParameters("av_channel_exit=bt") }
+    }
+
+    /**
+     * Opens and maintains the Bluetooth A2DP Sink audio output gate on both:
+     * - Android 14 / RK3326S (`A2dpSinkStreamHandler`: `transportControls.prepare()` triggers
+     *   `AvrcpControllerStateMachine.onPrepare()` -> `A2dpSinkService.requestAudioFocus(device, true)`
+     *   -> `informAudioTrackGain(1.0f)` without toggling remote play/pause).
+     * - FYT / UIS8581A (`com.syu.ms`: `MODULE_MAIN` `C_APP_ID = APP_ID_BTAV (3)` on `L6315` MCU).
+     */
+    private fun activateBluetoothAudioGate() {
+        if (localMediaPlaying) return
+        onYieldLocalMediaSession(true)
+        ensureCleanA2dpAudioRouting()
+        enterHalBtChannelIfSupported()
+        fytBridge.claimBtavAudioChannel(forceRetryLoop = false)
+
+        // 1. Trigger AvrcpControllerStateMachine.onPrepare() -> A2dpSinkService.requestAudioFocus(true)
+        runCatching { activeController?.transportControls?.prepare() }
+
+        // 2. Also invoke requestAudioFocus(device, true) on BluetoothA2dpSink profile proxy if exposed
+        synchronized(profileProxies) {
+            val sinkProxy = profileProxies[PROFILE_A2DP_SINK]
+            if (sinkProxy != null && hasConnectPermission()) {
+                runCatching {
+                    val devices = sinkProxy.connectedDevices
+                    val reqMethod = sinkProxy.javaClass.methods.firstOrNull {
+                        it.name == "requestAudioFocus" && it.parameterTypes.size == 2
+                    }
+                    for (dev in devices) {
+                        reqMethod?.invoke(sinkProxy, dev, true)
+                    }
+                }
+            }
+        }
+    }
+
+    private val a2dpGateKeepAliveRunnable = object : Runnable {
+        override fun run() {
+            if (localMediaPlaying) return
+            val streaming = isCurrentlyPlaying()
+            if (!bluetoothTabActive && !streaming) return
+            if (streaming) {
+                cancelDiscoveryQuietly()
+                activateBluetoothAudioGate()
+            } else if (bluetoothTabActive) {
+                ensureCleanA2dpAudioRouting()
+                fytBridge.claimBtavAudioChannel(forceRetryLoop = false)
+            }
+            mainHandler.postDelayed(this, 1400L)
+        }
+    }
+
+    private fun startA2dpAudioGateKeepAlive() {
+        mainHandler.removeCallbacks(a2dpGateKeepAliveRunnable)
+        mainHandler.postDelayed(a2dpGateKeepAliveRunnable, 600L)
+    }
+
+    private fun stopA2dpAudioGateKeepAlive() {
+        mainHandler.removeCallbacks(a2dpGateKeepAliveRunnable)
     }
 
     fun openBluetoothSettings(): Boolean {
@@ -268,7 +407,16 @@ class BluetoothAudioBridge(
     }
 
     fun connectDevice(address: String, onDone: (Boolean) -> Unit) {
-        if (address.isBlank() || !hasConnectPermission()) {
+        if (address.isBlank()) {
+            onDone(false)
+            return
+        }
+        if (fytBridge.hasHardwareBtControl && fytBridge.connectDevice(address)) {
+            mainHandler.postDelayed({ pushBluetoothState(force = true) }, 2300L)
+            onDone(true)
+            return
+        }
+        if (!hasConnectPermission()) {
             onDone(false)
             return
         }
@@ -317,6 +465,7 @@ class BluetoothAudioBridge(
 
     fun executeCommand(command: String, positionMs: Long = 0L) {
         cancelDiscoveryQuietly()
+        localMediaPlaying = false
         ensureCleanA2dpAudioRouting()
         refreshActiveController()
 
@@ -325,19 +474,32 @@ class BluetoothAudioBridge(
 
         when (command) {
             "play" -> {
-                onYieldLocalMediaSession(true)
                 fallbackPlaying = true
+                activateBluetoothAudioGate()
+                startA2dpAudioGateKeepAlive()
+                val handledByFyt = fytBridge.executeBtCommand("play")
                 if (controls != null) {
+                    runCatching { controls.prepare() }
                     runCatching { controls.play() }
-                } else {
+                } else if (!handledByFyt) {
                     dispatchMediaKeyToBluetooth(KeyEvent.KEYCODE_MEDIA_PLAY)
+                }
+                // Re-verify A2DP Sink audio focus at 500ms, 1500ms, and 2600ms so neither
+                // RK3326S A2dpSinkStreamHandler nor FYT com.syu.ms drops gain at the 2s mark.
+                for (delay in longArrayOf(500L, 1500L, 2600L)) {
+                    mainHandler.postDelayed({
+                        if (!localMediaPlaying && (fallbackPlaying != false || isCurrentlyPlaying())) {
+                            activateBluetoothAudioGate()
+                        }
+                    }, delay)
                 }
             }
             "pause" -> {
                 fallbackPlaying = false
+                val handledByFyt = fytBridge.executeBtCommand("pause")
                 if (controls != null) {
                     runCatching { controls.pause() }
-                } else {
+                } else if (!handledByFyt) {
                     dispatchMediaKeyToBluetooth(KeyEvent.KEYCODE_MEDIA_PAUSE)
                 }
             }
@@ -352,16 +514,20 @@ class BluetoothAudioBridge(
                 }
             }
             "next" -> {
+                activateBluetoothAudioGate()
+                val handledByFyt = fytBridge.executeBtCommand("next")
                 if (controls != null) {
                     runCatching { controls.skipToNext() }
-                } else {
+                } else if (!handledByFyt) {
                     dispatchMediaKeyToBluetooth(KeyEvent.KEYCODE_MEDIA_NEXT)
                 }
             }
             "previous" -> {
+                activateBluetoothAudioGate()
+                val handledByFyt = fytBridge.executeBtCommand("previous")
                 if (controls != null) {
                     runCatching { controls.skipToPrevious() }
-                } else {
+                } else if (!handledByFyt) {
                     dispatchMediaKeyToBluetooth(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                 }
             }
@@ -438,6 +604,9 @@ class BluetoothAudioBridge(
     }
 
     private fun isCurrentlyPlaying(): Boolean {
+        if (fytBridge.hasHardwareBtControl && fytBridge.isStreamingNow()) {
+            return true
+        }
         val state = activeController?.playbackState?.state
         if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_FAST_FORWARDING) {
             return true
@@ -450,15 +619,28 @@ class BluetoothAudioBridge(
 
     fun readSnapshotSync(): Map<String, Any?> {
         val adapter = bluetoothAdapter
-        val supported = adapter != null
-        val hasPerm = hasConnectPermission()
-        val enabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+        val fytActive = fytBridge.hasHardwareBtControl
+        val supported = adapter != null || fytActive
+        val hasPerm = hasConnectPermission() || fytActive
+        val enabled = fytActive || runCatching { adapter?.isEnabled == true }.getOrDefault(false)
 
         val pairedList = ArrayList<Map<String, Any?>>()
         var connectedName: String? = null
         var connectedAddress: String? = null
 
-        if (supported && enabled && hasPerm) {
+        if (fytActive) {
+            if (fytBridge.phoneConnected) {
+                connectedName = fytBridge.phoneName ?: "Bluetooth Phone"
+            }
+            for (entry in fytBridge.pairedDevicesList()) {
+                pairedList.add(entry)
+                if (connectedAddress == null && entry["connected"] == true) {
+                    connectedAddress = entry["address"] as? String
+                }
+            }
+        }
+
+        if (adapter != null && enabled && hasConnectPermission()) {
             val profileConnected = HashSet<String>()
             synchronized(profileProxies) {
                 for ((_, proxy) in profileProxies) {
@@ -467,14 +649,18 @@ class BluetoothAudioBridge(
                             dev.address?.uppercase(Locale.ROOT)?.let { profileConnected.add(it) }
                             if (connectedAddress == null) {
                                 connectedAddress = dev.address
-                                connectedName = safeDeviceName(dev)
+                                connectedName = connectedName ?: safeDeviceName(dev)
                             }
                         }
                     }
                 }
             }
 
-            val bonded = runCatching { adapter?.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+            val existingAddrs = pairedList.mapNotNull {
+                (it["address"] as? String)?.uppercase(Locale.ROOT)
+            }.toHashSet()
+
+            val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
             for (device in bonded) {
                 val addr = device.address ?: continue
                 val upper = addr.uppercase(Locale.ROOT)
@@ -482,18 +668,20 @@ class BluetoothAudioBridge(
                 val name = safeDeviceName(device)
                 if (connected && connectedAddress == null) {
                     connectedAddress = addr
-                    connectedName = name
+                    connectedName = connectedName ?: name
                 }
-                pairedList.add(
-                    mapOf(
-                        "name" to name,
-                        "address" to addr,
-                        "connected" to connected,
+                if (!existingAddrs.contains(upper)) {
+                    pairedList.add(
+                        mapOf(
+                            "name" to name,
+                            "address" to addr,
+                            "connected" to connected,
+                        )
                     )
-                )
+                }
             }
-            pairedList.sortByDescending { it["connected"] == true }
         }
+        pairedList.sortByDescending { it["connected"] == true }
 
         val controller = activeController
         val metadata = controller?.metadata
@@ -503,6 +691,7 @@ class BluetoothAudioBridge(
             ?.takeIf { it.isNotBlank() }
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
                 ?.takeIf { it.isNotBlank() }
+            ?: fytBridge.title?.takeIf { it.isNotBlank() }
             ?: fallbackTitle
         val rawArtist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?.takeIf { it.isNotBlank() }
@@ -510,21 +699,31 @@ class BluetoothAudioBridge(
                 ?.takeIf { it.isNotBlank() }
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
                 ?.takeIf { it.isNotBlank() }
+            ?: fytBridge.artist?.takeIf { it.isNotBlank() }
             ?: fallbackArtist
         val rawAlbum = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)
             ?.takeIf { it.isNotBlank() }
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION)
                 ?.takeIf { it.isNotBlank() }
+            ?: fytBridge.album?.takeIf { it.isNotBlank() }
             ?: fallbackAlbum
 
         val metaDuration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        val durationMs = if (metaDuration > 0L) metaDuration else fallbackDurationMs
+        val durationMs = when {
+            metaDuration > 0L -> metaDuration
+            fytBridge.durationMs > 0L -> fytBridge.durationMs
+            else -> fallbackDurationMs
+        }
 
         val playing = isCurrentlyPlaying()
         val speed = pbState?.playbackSpeed?.toDouble() ?: if (playing) 1.0 else 0.0
-        val basePos = pbState?.position?.coerceAtLeast(0L) ?: 0L
+        val basePos = when {
+            pbState != null && pbState.position > 0L -> pbState.position
+            fytBridge.positionMs > 0L -> fytBridge.positionMs
+            else -> 0L
+        }
         val lastUpdate = pbState?.lastPositionUpdateTime ?: 0L
-        val computedPos = if (playing && lastUpdate > 0L && speed > 0.0) {
+        val computedPos = if (playing && pbState != null && lastUpdate > 0L && speed > 0.0) {
             val elapsed = (SystemClock.elapsedRealtime() - lastUpdate).coerceAtLeast(0L)
             val est = basePos + (elapsed * speed).toLong()
             if (durationMs > 0L) est.coerceAtMost(durationMs) else est
@@ -533,18 +732,23 @@ class BluetoothAudioBridge(
         }
 
         val artPath = extractAndCachePhoneArtwork(metadata, rawTitle, rawArtist)
-        val isConnected = connectedAddress != null ||
+        val isConnected = fytBridge.phoneConnected ||
+            connectedAddress != null ||
             (enabled && (playing || rawTitle != null || mediaBrowser?.isConnected == true && controller != null))
 
-        if (isConnected && playing) {
+        if (isConnected && playing && !localMediaPlaying) {
             cancelDiscoveryQuietly()
+            mainHandler.post {
+                activateBluetoothAudioGate()
+                startA2dpAudioGateKeepAlive()
+            }
         }
 
         return mapOf(
             "supported" to supported,
             "enabled" to enabled,
             "hasPermission" to hasPerm,
-            "notificationAccess" to (isNotificationListenerEnabled() || controller != null),
+            "notificationAccess" to (isNotificationListenerEnabled() || controller != null || fytActive),
             "connected" to isConnected,
             "deviceName" to (connectedName ?: if (isConnected) "Bluetooth Phone" else null),
             "deviceAddress" to connectedAddress,
@@ -822,8 +1026,21 @@ class BluetoothAudioBridge(
                 override fun onConnected() {
                     browserConnecting = false
                     try {
+                        val rootId = runCatching { browserRef.root }.getOrNull()
+                        if (!rootId.isNullOrBlank()) {
+                            runCatching {
+                                browserRef.subscribe(
+                                    rootId,
+                                    object : MediaBrowser.SubscriptionCallback() {},
+                                )
+                            }
+                        }
                         val controller = MediaController(activity, browserRef.sessionToken)
                         attachActiveController(controller)
+                        if (!localMediaPlaying && (bluetoothTabActive || isCurrentlyPlaying())) {
+                            activateBluetoothAudioGate()
+                            startA2dpAudioGateKeepAlive()
+                        }
                         pushBluetoothState(force = true)
                     } catch (_: Throwable) {
                     }
@@ -911,18 +1128,20 @@ class BluetoothAudioBridge(
         }
     }
 
+    private fun isBluetoothOrRemoteController(ctrl: MediaController): Boolean {
+        val pkg = ctrl.packageName.lowercase(Locale.ROOT)
+        if (BT_PACKAGE_HINTS.any { pkg.contains(it) }) return true
+        return ctrl.playbackInfo?.playbackType ==
+            MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+    }
+
     private fun selectExternalBluetoothController(controllers: List<MediaController>) {
-        val external = controllers.filter { it.packageName != activity.packageName }
+        val external = controllers.filter {
+            it.packageName != activity.packageName && isBluetoothOrRemoteController(it)
+        }
         if (external.isEmpty()) return
 
         val chosen = external.firstOrNull { ctrl ->
-            val pkg = ctrl.packageName.lowercase(Locale.ROOT)
-            BT_PACKAGE_HINTS.any { pkg.contains(it) } &&
-                ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: external.firstOrNull { ctrl ->
-            val pkg = ctrl.packageName.lowercase(Locale.ROOT)
-            BT_PACKAGE_HINTS.any { pkg.contains(it) }
-        } ?: external.firstOrNull { ctrl ->
             ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
         } ?: external.first()
 
@@ -938,6 +1157,12 @@ class BluetoothAudioBridge(
         val cb = object : MediaController.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackState?) {
                 syncModesFromPlaybackState(state)
+                if (!localMediaPlaying &&
+                    (state?.state == PlaybackState.STATE_PLAYING || bluetoothTabActive)
+                ) {
+                    activateBluetoothAudioGate()
+                    startA2dpAudioGateKeepAlive()
+                }
                 pushBluetoothState()
             }
 
@@ -1048,9 +1273,10 @@ class BluetoothAudioBridge(
                             BluetoothA2dp.STATE_NOT_PLAYING,
                         )
                         a2dpSinkStreaming = (state == BluetoothA2dp.STATE_PLAYING)
-                        if (a2dpSinkStreaming) {
+                        if (a2dpSinkStreaming && !localMediaPlaying) {
                             cancelDiscoveryQuietly()
-                            ensureCleanA2dpAudioRouting()
+                            activateBluetoothAudioGate()
+                            startA2dpAudioGateKeepAlive()
                         }
                     }
                     ACTION_AVRCP_TRACK_EVENT,

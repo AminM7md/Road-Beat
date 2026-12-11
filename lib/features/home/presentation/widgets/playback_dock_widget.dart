@@ -110,10 +110,12 @@ class _HomeBluetoothDock extends StatelessWidget {
     void openBtTab() =>
         context.read<HomeCubit>().navigateTo(RoadBeatSection.bluetooth);
 
-    void togglePlay() {
-      context.read<MusicCubit>().pauseIfPlaying();
-      context.read<VideoCubit>().pauseIfPlaying();
-      btCubit.togglePlayPause();
+    Future<void> togglePlay() async {
+      await context.read<MusicCubit>().suspendForBluetooth();
+      if (!context.mounted) return;
+      await context.read<VideoCubit>().suspendForBluetooth();
+      if (!context.mounted) return;
+      await btCubit.togglePlayPause();
     }
 
     Widget art(double size) => GestureDetector(

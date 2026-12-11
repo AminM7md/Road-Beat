@@ -156,7 +156,6 @@ class MusicCubit extends Cubit<MusicState> {
     if (!isClosed) {
       emit(state.copyWith(volume: sysVol.volume, isMuted: sysVol.isMuted));
     }
-    await _ensurePlayerInitialized();
 
     final rawTracks = await _useCase.loadLibrary();
     if (isClosed || gen != _scanGeneration) return;
@@ -609,20 +608,6 @@ class MusicCubit extends Cubit<MusicState> {
 
     if (targetTrack != null &&
         (restorePlaybackState || matchedDelayedUsbTrack)) {
-      if (_player != null) {
-        try {
-          if (!state.isPlaying) {
-            await _setPlayerSource(
-              _player!,
-              targetTrack.filePath,
-              fallbackContentUri: targetTrack.mediaStoreUri,
-            );
-            if (restoredPos > Duration.zero) {
-              await _player!.seek(restoredPos);
-            }
-          }
-        } catch (_) {}
-      }
       if (matchedDelayedUsbTrack) {
         onDelayedUsbTrackRestored?.call();
       }
@@ -847,6 +832,38 @@ class MusicCubit extends Cubit<MusicState> {
     emit(state.copyWith(isPlaying: false));
     _syncNativePlaybackNotification(playingOverride: false);
     await _storage.setResumePlaybackOnStartup(false);
+  }
+
+  /// Fully releases local ExoPlayer AudioTrack and Android AudioSession focus
+  /// so car Bluetooth A2DP Sink / FYT MCU BTAV never loses audio focus after 2s.
+  Future<void> suspendForBluetooth() async {
+    if (state.isPlaying) {
+      await _storage.setLastAudioPositionSec(state.position.inSeconds);
+      emit(state.copyWith(isPlaying: false));
+      await _storage.setResumePlaybackOnStartup(false);
+    }
+    final existing = _player;
+    _player = null;
+    await _positionSub?.cancel();
+    await _durationSub?.cancel();
+    await _playerStateSub?.cancel();
+    _positionSub = null;
+    _durationSub = null;
+    _playerStateSub = null;
+    if (existing != null) {
+      try {
+        await existing.stop();
+      } catch (_) {}
+      try {
+        await existing.dispose();
+      } catch (_) {}
+    }
+    if (enablePlatformPlayer) {
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(false);
+      } catch (_) {}
+    }
   }
 
   Future<void> playNext() async {

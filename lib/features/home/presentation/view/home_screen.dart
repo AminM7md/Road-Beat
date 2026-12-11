@@ -63,6 +63,8 @@ class _HomeScreenState extends State<HomeScreen> {
           context.read<HomeCubit>().state.activeSection ==
           RoadBeatSection.bluetooth;
       if (isBt) {
+        unawaited(context.read<MusicCubit>().suspendForBluetooth());
+        unawaited(context.read<VideoCubit>().suspendForBluetooth());
         _maybeBt(context)?.onTabActivated(true);
       }
     });
@@ -314,9 +316,12 @@ class _HomeScreenState extends State<HomeScreen> {
               (prev.activeSection == RoadBeatSection.bluetooth ||
                   curr.activeSection == RoadBeatSection.bluetooth),
           listener: (context, curr) {
-            _maybeBt(
-              context,
-            )?.onTabActivated(curr.activeSection == RoadBeatSection.bluetooth);
+            final enteringBt = curr.activeSection == RoadBeatSection.bluetooth;
+            if (enteringBt) {
+              unawaited(context.read<MusicCubit>().suspendForBluetooth());
+              unawaited(context.read<VideoCubit>().suspendForBluetooth());
+            }
+            _maybeBt(context)?.onTabActivated(enteringBt);
           },
         ),
         BlocListener<HomeCubit, HomeState>(

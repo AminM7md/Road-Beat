@@ -252,6 +252,12 @@ class MainActivity : FlutterActivity() {
             onYieldLocalMediaSession = { yieldToBt ->
                 yieldingMediaSessionToBluetooth = yieldToBt
                 runCatching { mediaSession?.isActive = !yieldToBt }
+                if (yieldToBt) {
+                    PlaybackService.update(this, "Road Beat", "Bluetooth Audio", false)
+                }
+            },
+            onHardwareVolumeChanged = {
+                pushVolumeState(force = true)
             },
         )
 
@@ -551,6 +557,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun updatePlaybackState(title: String?, subtitle: String?, playing: Boolean) {
+        bluetoothBridge?.onLocalMediaPlayingChanged(playing)
         mediaSession?.let { session ->
             runCatching {
                 session.setMetadata(
@@ -2727,6 +2734,13 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun readVolumeSnapshot(): Map<String, Any> {
+        val fyt = bluetoothBridge?.fytBridge
+        if (fyt != null && fyt.hasHardwareSoundControl) {
+            return mapOf(
+                "volume" to fyt.getVolumeFraction(),
+                "muted" to fyt.isMuted(),
+            )
+        }
         return try {
             val am = audioManager
             val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -2745,25 +2759,35 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun setSystemMediaVolume(fraction: Double) {
+        val fyt = bluetoothBridge?.fytBridge
+        val handledByFyt = fyt?.setVolumeFraction(fraction) == true
         try {
             val am = audioManager
-            if (am.isVolumeFixed) return
-            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            val targetIndex = (fraction * maxVol).roundToInt().coerceIn(0, maxVol)
-            if (targetIndex > 0 && am.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+            if (!am.isVolumeFixed) {
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val targetIndex = (fraction * maxVol).roundToInt().coerceIn(0, maxVol)
+                if (targetIndex > 0 && am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                    runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+                }
+                runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0) }
+                if (targetIndex > 0) {
+                    lastNonZeroVolumeIndex = targetIndex
+                }
             }
-            runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0) }
-            if (targetIndex > 0) {
-                lastNonZeroVolumeIndex = targetIndex
-            }
-            pushVolumeState(force = true)
         } catch (_: Throwable) {
+        }
+        if (handledByFyt || !audioManager.isVolumeFixed) {
+            pushVolumeState(force = true)
         }
     }
 
     private fun stepSystemMediaVolume(direction: Int) {
         if (direction == 0) return
+        val fyt = bluetoothBridge?.fytBridge
+        if (fyt != null && fyt.stepVolume(direction)) {
+            pushVolumeState(force = true)
+            return
+        }
         try {
             val am = audioManager
             if (am.isVolumeFixed) return
@@ -2782,6 +2806,11 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun toggleSystemMediaMute() {
+        val fyt = bluetoothBridge?.fytBridge
+        if (fyt != null && fyt.toggleMute()) {
+            pushVolumeState(force = true)
+            return
+        }
         try {
             val am = audioManager
             if (am.isVolumeFixed) return
@@ -2901,6 +2930,29 @@ class MainActivity : FlutterActivity() {
 
     private fun pushVolumeState(force: Boolean = false) {
         if (eventSink == null) return
+        val fyt = bluetoothBridge?.fytBridge
+        if (fyt != null && fyt.hasHardwareSoundControl) {
+            val frac = fyt.getVolumeFraction()
+            val muted = fyt.isMuted()
+            val pseudoIdx = (frac * 36.0).roundToInt()
+            if (!force && pseudoIdx == lastReportedVolumeIndex && muted == lastReportedMuted) {
+                return
+            }
+            lastReportedVolumeIndex = pseudoIdx
+            lastReportedMuted = muted
+            mainHandler.post {
+                runCatching {
+                    eventSink?.success(
+                        mapOf(
+                            "type" to "volume",
+                            "volume" to frac,
+                            "muted" to muted,
+                        )
+                    )
+                }
+            }
+            return
+        }
         try {
             val am = audioManager
             val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
