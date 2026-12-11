@@ -5,6 +5,8 @@ import '../../../../core/constant/app_assets.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_state.dart';
 import '../../../music/presentation/view model/music_cubit.dart';
 import '../../../music/presentation/view model/music_state.dart';
 import '../../../video/presentation/view model/video_cubit.dart';
@@ -31,36 +33,271 @@ class StandardPlaybackDock extends StatelessWidget {
   }
 }
 
+BluetoothCubit? _maybeBluetooth(BuildContext context) {
+  try {
+    return context.read<BluetoothCubit>();
+  } catch (_) {
+    return null;
+  }
+}
+
 class HomePlaybackDock extends StatelessWidget {
   const HomePlaybackDock({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final btCubit = _maybeBluetooth(context);
     return BlocBuilder<HomeCubit, HomeState>(
       builder: (context, homeState) => BlocBuilder<MusicCubit, MusicState>(
         builder: (context, musicState) => BlocBuilder<VideoCubit, VideoState>(
           builder: (context, videoState) {
-            final previous = homeState.previousSection;
-            final lastMediaWasVideo =
-                previous == RoadBeatSection.video ||
-                previous == RoadBeatSection.videoFolder ||
-                previous == RoadBeatSection.videoPlayer ||
-                previous == RoadBeatSection.videoFullscreen;
-            final useVideo = musicState.isPlaying != videoState.isPlaying
-                ? videoState.isPlaying
-                : lastMediaWasVideo
-                ? videoState.currentVideo != null
-                : videoState.currentVideo != null &&
-                      musicState.currentTrack == null;
+            Widget buildForStates(BluetoothState? btState) {
+              final previous = homeState.previousSection;
+              final btActive =
+                  btState != null &&
+                  !musicState.isPlaying &&
+                  !videoState.isPlaying &&
+                  (btState.isPlaying ||
+                      (previous == RoadBeatSection.bluetooth &&
+                          btState.isConnected));
+              if (btActive) {
+                return _HomeBluetoothDock(state: btState);
+              }
 
-            return useVideo
-                ? _HomeVideoDock(musicState: musicState, state: videoState)
-                : context.isCompact
-                ? _CompactDock(state: musicState)
-                : _WideDock(state: musicState);
+              final lastMediaWasVideo =
+                  previous == RoadBeatSection.video ||
+                  previous == RoadBeatSection.videoFolder ||
+                  previous == RoadBeatSection.videoPlayer ||
+                  previous == RoadBeatSection.videoFullscreen;
+              final useVideo = musicState.isPlaying != videoState.isPlaying
+                  ? videoState.isPlaying
+                  : lastMediaWasVideo
+                  ? videoState.currentVideo != null
+                  : videoState.currentVideo != null &&
+                        musicState.currentTrack == null;
+
+              return useVideo
+                  ? _HomeVideoDock(musicState: musicState, state: videoState)
+                  : context.isCompact
+                  ? _CompactDock(state: musicState)
+                  : _WideDock(state: musicState);
+            }
+
+            if (btCubit == null) {
+              return buildForStates(null);
+            }
+            return BlocBuilder<BluetoothCubit, BluetoothState>(
+              builder: (context, btState) => buildForStates(btState),
+            );
           },
         ),
       ),
+    );
+  }
+}
+
+class _HomeBluetoothDock extends StatelessWidget {
+  const _HomeBluetoothDock({required this.state});
+
+  final BluetoothState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final btCubit = context.read<BluetoothCubit>();
+    final compact = context.isCompact;
+    final buttonSize = compact ? 42.0 : 52.0;
+
+    void openBtTab() =>
+        context.read<HomeCubit>().navigateTo(RoadBeatSection.bluetooth);
+
+    void togglePlay() {
+      context.read<MusicCubit>().pauseIfPlaying();
+      context.read<VideoCubit>().pauseIfPlaying();
+      btCubit.togglePlayPause();
+    }
+
+    Widget art(double size) => GestureDetector(
+      onTap: openBtTab,
+      child: MediaArtworkWidget(
+        filePath: state.artworkPath,
+        type: MediaArtworkType.bluetooth,
+        titleSeed: state.title ?? state.deviceName,
+        width: context.s(size),
+        height: context.s(size),
+        borderRadius: BorderRadius.circular(context.s(12)),
+      ),
+    );
+
+    Widget info(bool isCompact) => InkWell(
+      onTap: openBtTab,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            state.displayTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: context.fs(isCompact ? 14 : 16),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          SizedBox(height: context.s(3)),
+          Text(
+            '${state.displayArtist}  ·  Bluetooth',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: context.fs(12),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Container(
+      height: compact ? null : context.s(98),
+      padding: EdgeInsets.symmetric(
+        horizontal: context.s(compact ? 10 : 16),
+        vertical: context.s(compact ? 8 : 10),
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.dockBackground,
+        borderRadius: BorderRadius.circular(context.s(22)),
+      ),
+      child: compact
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    art(48),
+                    SizedBox(width: context.s(10)),
+                    Expanded(child: info(true)),
+                    AppIconButton(
+                      asset: AppAssets.dockPrev,
+                      size: buttonSize,
+                      onTap: btCubit.playPrevious,
+                    ),
+                    AppIconButton(
+                      asset: state.isPlaying
+                          ? AppAssets.dockPause
+                          : AppAssets.trackPlayDark,
+                      size: buttonSize,
+                      background: AppColors.accentButton,
+                      onTap: togglePlay,
+                    ),
+                    AppIconButton(
+                      asset: AppAssets.dockNext,
+                      size: buttonSize,
+                      onTap: btCubit.playNext,
+                    ),
+                  ],
+                ),
+                SizedBox(height: context.s(5)),
+                InteractiveProgressBar(
+                  progress: state.progressFraction,
+                  trackHeight: 3,
+                  hitHeight: 18,
+                  trackColor: AppColors.dockTimelineTrack,
+                  activeColor: AppColors.accentButton,
+                  onChanged: state.duration <= Duration.zero
+                      ? null
+                      : (f) => btCubit.seek(
+                          Duration(
+                            milliseconds: (state.duration.inMilliseconds * f)
+                                .round(),
+                          ),
+                        ),
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                art(66),
+                SizedBox(width: context.s(14)),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      info(false),
+                      SizedBox(height: context.s(5)),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: context.s(300)),
+                        child: InteractiveProgressBar(
+                          progress: state.progressFraction,
+                          trackHeight: 3,
+                          hitHeight: 16,
+                          trackColor: AppColors.dockTimelineTrack,
+                          activeColor: AppColors.accentButton,
+                          onChanged: state.duration <= Duration.zero
+                              ? null
+                              : (f) => btCubit.seek(
+                                  Duration(
+                                    milliseconds:
+                                        (state.duration.inMilliseconds * f)
+                                            .round(),
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(width: context.s(10)),
+                AppIconButton(
+                  asset: AppAssets.dockPrev,
+                  size: 56,
+                  onTap: btCubit.playPrevious,
+                ),
+                SizedBox(width: context.s(6)),
+                AppIconButton(
+                  asset: state.isPlaying
+                      ? AppAssets.dockPause
+                      : AppAssets.trackPlayDark,
+                  size: 62,
+                  background: AppColors.accentButton,
+                  onTap: togglePlay,
+                ),
+                SizedBox(width: context.s(6)),
+                AppIconButton(
+                  asset: AppAssets.dockNext,
+                  size: 56,
+                  onTap: btCubit.playNext,
+                ),
+                SizedBox(width: context.s(16)),
+                Text(
+                  'BLUETOOTH',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: context.fs(11),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                SizedBox(width: context.s(16)),
+                AppIconButton(
+                  asset: AppAssets.dockVolume,
+                  size: 48,
+                  opacity: state.isMuted ? 0.45 : 1,
+                  onTap: btCubit.toggleMute,
+                ),
+                SizedBox(
+                  width: context.s(100),
+                  child: InteractiveProgressBar(
+                    progress: state.effectiveVolume,
+                    trackHeight: 4,
+                    hitHeight: 24,
+                    trackColor: AppColors.volumeTrack,
+                    activeColor: AppColors.accent,
+                    onChanged: btCubit.setVolume,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -92,6 +329,7 @@ class _HomeVideoDock extends StatelessWidget {
 
     void togglePlay() {
       musicCubit.pauseIfPlaying();
+      _maybeBluetooth(context)?.pauseIfPlaying();
       videoCubit.togglePlayPause();
     }
 
@@ -307,6 +545,7 @@ void _seekToFraction(BuildContext context, MusicState state, double fraction) {
 
 void _togglePlay(BuildContext context) {
   context.read<VideoCubit>().pauseIfPlaying();
+  _maybeBluetooth(context)?.pauseIfPlaying();
   context.read<MusicCubit>().togglePlayPause();
 }
 
@@ -348,7 +587,7 @@ class _TrackInfo extends StatelessWidget {
           Text(
             track != null
                 ? '${track.artist}  /  ${track.album}'
-                : 'Tap to load music from USB or device',
+                : 'Tap to load audio from USB or device',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

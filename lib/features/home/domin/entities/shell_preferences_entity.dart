@@ -8,7 +8,8 @@ enum RoadBeatSection {
   video,
   videoFolder,
   videoPlayer,
-  videoFullscreen;
+  videoFullscreen,
+  bluetooth;
 
   static RoadBeatSection fromStorage(String value) {
     return RoadBeatSection.values.firstWhere(

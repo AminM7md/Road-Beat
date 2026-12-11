@@ -287,7 +287,7 @@ class MusicLocalDataSource {
     final rawName = p.basenameWithoutExtension(file.path);
     final parentPath = p.dirname(file.path);
     final parentName = p.basename(parentPath).isEmpty
-        ? (fromUsb ? 'USB Music' : 'Music')
+        ? (fromUsb ? 'USB Audio' : 'Audio')
         : p.basename(parentPath);
 
     String title = rawName;

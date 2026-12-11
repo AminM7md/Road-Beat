@@ -73,6 +73,10 @@ class MainActivity : FlutterActivity() {
         fun currentMediaSessionToken(): MediaSession.Token? =
             activeInstance?.mediaSession?.sessionToken
 
+        fun notifyBluetoothSessionRefresh() {
+            activeInstance?.bluetoothBridge?.onNotificationListenerChanged()
+        }
+
         private val AUDIO_EXTENSIONS = setOf(
             "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma"
         )
@@ -194,6 +198,8 @@ class MainActivity : FlutterActivity() {
 
     private var eventSink: EventChannel.EventSink? = null
     private var mediaSession: MediaSession? = null
+    private var bluetoothBridge: BluetoothAudioBridge? = null
+    private var yieldingMediaSessionToBluetooth: Boolean = false
     private var systemReceiver: BroadcastReceiver? = null
     private var mediaReceiver: BroadcastReceiver? = null
     private var volumeObserver: ContentObserver? = null
@@ -237,6 +243,17 @@ class MainActivity : FlutterActivity() {
             pruneThumbCache()
         }
         configureMediaSession()
+        bluetoothBridge = BluetoothAudioBridge(
+            activity = this,
+            mainHandler = mainHandler,
+            onPushEvent = { payload ->
+                runCatching { eventSink?.success(payload) }
+            },
+            onYieldLocalMediaSession = { yieldToBt ->
+                yieldingMediaSessionToBluetooth = yieldToBt
+                runCatching { mediaSession?.isActive = !yieldToBt }
+            },
+        )
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -375,6 +392,48 @@ class MainActivity : FlutterActivity() {
                         toggleSystemMediaMute()
                         result.success(readVolumeSnapshot())
                     }
+                    "getBluetoothStatus" -> {
+                        val bridge = bluetoothBridge
+                        if (bridge == null) {
+                            result.success(emptyMap<String, Any?>())
+                        } else {
+                            safeExecute(scanExecutor, onRejected = {
+                                result.success(emptyMap<String, Any?>())
+                            }) {
+                                val snap = runCatching { bridge.readSnapshotSync() }
+                                    .getOrDefault(emptyMap())
+                                mainHandler.post { runCatching { result.success(snap) } }
+                            }
+                        }
+                    }
+                    "bluetoothCommand" -> {
+                        val cmd = call.argument<String>("command") ?: ""
+                        val pos = (call.argument<Number>("positionMs")?.toLong() ?: 0L)
+                        bluetoothBridge?.executeCommand(cmd, pos)
+                        result.success(true)
+                    }
+                    "connectBluetoothDevice" -> {
+                        val address = call.argument<String>("address") ?: ""
+                        val bridge = bluetoothBridge
+                        if (bridge == null) {
+                            result.success(false)
+                        } else {
+                            bridge.connectDevice(address) { ok ->
+                                runCatching { result.success(ok) }
+                            }
+                        }
+                    }
+                    "setBluetoothAudioActive" -> {
+                        val active = call.argument<Boolean>("active") ?: false
+                        bluetoothBridge?.setBluetoothAudioActive(active)
+                        result.success(true)
+                    }
+                    "openBluetoothSettings" -> {
+                        result.success(bluetoothBridge?.openBluetoothSettings() ?: false)
+                    }
+                    "openMediaAccessSettings" -> {
+                        result.success(bluetoothBridge?.openMediaAccessSettings() ?: false)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -386,6 +445,7 @@ class MainActivity : FlutterActivity() {
                     lastPushedUsbSignature = null
                     registerSystemListeners()
                     startUsbMountWatchdog()
+                    bluetoothBridge?.start()
                     pushUsbState(forceRescan = false, onlyIfChanged = false)
                     pushVolumeState(force = true)
                     if (pendingAutoResumeFromIntent) {
@@ -398,6 +458,7 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     stopUsbMountWatchdog()
+                    bluetoothBridge?.stop()
                     unregisterSystemListeners()
                     eventSink = null
                 }
@@ -517,7 +578,10 @@ class MainActivity : FlutterActivity() {
                         )
                         .build()
                 )
-                session.isActive = true
+                if (playing) {
+                    yieldingMediaSessionToBluetooth = false
+                }
+                session.isActive = playing || !yieldingMediaSessionToBluetooth
             }
         }
         PlaybackService.update(this, title, subtitle, playing)
@@ -525,7 +589,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        mediaSession?.isActive = true
+        if (!yieldingMediaSessionToBluetooth) {
+            mediaSession?.isActive = true
+        }
+        bluetoothBridge?.onResume()
         if (eventSink != null) {
             startUsbMountWatchdog()
         }
@@ -595,6 +662,8 @@ class MainActivity : FlutterActivity() {
         pendingUsbAccessResult?.success(false)
         pendingUsbAccessResult = null
         stopUsbMountWatchdog()
+        bluetoothBridge?.destroy()
+        bluetoothBridge = null
         unregisterSystemListeners()
         flushMetaCacheSync()
         watchdogExecutor.shutdownNow()

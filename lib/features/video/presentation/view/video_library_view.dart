@@ -10,6 +10,7 @@ import '../../../../core/widgets/media_source_badge.dart';
 import '../../../../core/widgets/screen_header.dart';
 import '../../../home/domin/entities/shell_preferences_entity.dart';
 import '../../../home/presentation/view model/home_cuibt.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
 import '../../../music/presentation/view model/music_cubit.dart';
 import '../../domin/entities/video_folder_entity.dart';
 import '../../domin/entities/video_item_entity.dart';
@@ -156,6 +157,9 @@ class VideoLibraryView extends StatelessWidget {
           height: double.infinity,
           onTap: () {
             context.read<MusicCubit>().pauseIfPlaying();
+            try {
+              context.read<BluetoothCubit>().pauseIfPlaying();
+            } catch (_) {}
             videoCubit.openAndPlayVideo(video, queue: videos);
             homeCubit.navigateTo(RoadBeatSection.videoPlayer);
           },

@@ -6,6 +6,7 @@ import 'package:road_beat/core/route manger/routes_navigtion_manger.dart';
 import 'package:road_beat/core/theme/app_theme.dart';
 import 'package:road_beat/core/utils/local_storage_service.dart';
 import 'package:road_beat/core/utils/system_device_service.dart';
+import 'package:road_beat/features/bluetooth/presentation/view model/bluetooth_cubit.dart';
 import 'package:road_beat/features/home/data/datasources/home_local_datasource.dart';
 import 'package:road_beat/features/home/data/repositories/home_repository_impl.dart';
 import 'package:road_beat/features/home/domin/entities/shell_preferences_entity.dart';
@@ -122,6 +123,20 @@ void main() {
             connected: true,
             usbNames: const ['LIFE STEPS', 'SanDisk'],
             usbPaths: const ['/usb1', '/usb2'],
+          )
+          ..setMockBluetoothStatus(
+            const BluetoothAudioSnapshot(
+              enabled: true,
+              isConnected: true,
+              deviceName: 'My Phone',
+              deviceAddress: '11:22:33:44:55:66',
+              isPlaying: false,
+              title: 'Highway Night Cruise With Long Track Name',
+              artist: 'Car Bluetooth Artist',
+              album: 'Phone Stream Album',
+              positionMs: 65000,
+              durationMs: 210000,
+            ),
           );
         final homeCubit = HomeCubit(
           HomePreferencesUseCase(
@@ -139,8 +154,10 @@ void main() {
           storage,
           enablePlatformPlayer: false,
         );
+        final bluetoothCubit = BluetoothCubit(systemDevice: sysDevice);
         await musicCubit.initialize();
         await videoCubit.initialize();
+        await bluetoothCubit.initialize();
 
         await tester.pumpWidget(
           MultiBlocProvider(
@@ -148,6 +165,7 @@ void main() {
               BlocProvider<HomeCubit>.value(value: homeCubit),
               BlocProvider<MusicCubit>.value(value: musicCubit),
               BlocProvider<VideoCubit>.value(value: videoCubit),
+              BlocProvider<BluetoothCubit>.value(value: bluetoothCubit),
             ],
             child: MaterialApp(
               theme: AppTheme.darkTheme,
@@ -180,6 +198,7 @@ void main() {
           await homeCubit.close();
           await musicCubit.close();
           await videoCubit.close();
+          await bluetoothCubit.close();
           await sysDevice.dispose();
         });
       },

@@ -9,6 +9,8 @@ import '../../../../core/utils/responsive.dart';
 import '../../../../core/utils/system_device_service.dart';
 import '../../../../core/widgets/scroll_safe_body.dart';
 import '../../../../core/widgets/svg_icon.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
+import '../../../bluetooth/presentation/view/bluetooth_view.dart';
 import '../../../music/presentation/view model/music_cubit.dart';
 import '../../../music/presentation/view model/music_state.dart';
 import '../../../music/presentation/view/music_folder_view.dart';
@@ -55,6 +57,23 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       });
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final isBt =
+          context.read<HomeCubit>().state.activeSection ==
+          RoadBeatSection.bluetooth;
+      if (isBt) {
+        _maybeBt(context)?.onTabActivated(true);
+      }
+    });
+  }
+
+  BluetoothCubit? _maybeBt(BuildContext context) {
+    try {
+      return context.read<BluetoothCubit>();
+    } catch (_) {
+      return null;
+    }
   }
 
   void _handleMediaKey(MediaKeyCommand command) {
@@ -63,6 +82,42 @@ class _HomeScreenState extends State<HomeScreen> {
     final home = homeState.activeSection;
     final music = context.read<MusicCubit>();
     final video = context.read<VideoCubit>();
+    final bt = _maybeBt(context);
+
+    final btPlayingOnly =
+        bt != null &&
+        bt.state.isPlaying &&
+        !music.state.isPlaying &&
+        !video.state.isPlaying;
+    final onBtIdle =
+        bt != null &&
+        !music.state.isPlaying &&
+        !video.state.isPlaying &&
+        (home == RoadBeatSection.bluetooth ||
+            (home == RoadBeatSection.home &&
+                homeState.previousSection == RoadBeatSection.bluetooth));
+
+    if (btPlayingOnly || onBtIdle) {
+      switch (command) {
+        case MediaKeyCommand.next:
+          unawaited(bt.playNext());
+          break;
+        case MediaKeyCommand.previous:
+          unawaited(bt.playPrevious());
+          break;
+        case MediaKeyCommand.playPause:
+          unawaited(bt.togglePlayPause());
+          break;
+        case MediaKeyCommand.play:
+          if (!bt.state.isPlaying) unawaited(bt.togglePlayPause());
+          break;
+        case MediaKeyCommand.pause:
+          if (bt.state.isPlaying) unawaited(bt.togglePlayPause());
+          break;
+      }
+      return;
+    }
+
     final bool useVideo;
     if (video.state.isPlaying && !music.state.isPlaying) {
       useVideo = true;
@@ -211,6 +266,8 @@ class _HomeScreenState extends State<HomeScreen> {
       case RoadBeatSection.videoPlayer:
       case RoadBeatSection.videoFullscreen:
         return const VideoPlayerView();
+      case RoadBeatSection.bluetooth:
+        return const BluetoothView();
       case RoadBeatSection.home:
         return const HomeDashboardContent();
     }
@@ -222,6 +279,8 @@ class _HomeScreenState extends State<HomeScreen> {
         return const HomePlaybackDock();
       case RoadBeatSection.nowPlaying:
         return const NowPlayingDock();
+      case RoadBeatSection.bluetooth:
+        return const BluetoothPlayingDock();
       case RoadBeatSection.videoPlayer:
       case RoadBeatSection.videoFullscreen:
         return const VideoPlayerDock();
@@ -233,11 +292,12 @@ class _HomeScreenState extends State<HomeScreen> {
   double _minBodyHeight(BuildContext context, RoadBeatSection section) {
     final compact = context.isCompact;
     final units = switch (section) {
-      RoadBeatSection.home => 440.0,
-      RoadBeatSection.music || RoadBeatSection.video => compact ? 545.0 : 510.0,
+      RoadBeatSection.home => 430.0,
+      RoadBeatSection.music || RoadBeatSection.video => compact ? 535.0 : 500.0,
       RoadBeatSection.musicFolder ||
-      RoadBeatSection.videoFolder => compact ? 420.0 : 440.0,
-      RoadBeatSection.nowPlaying => compact ? 540.0 : 466.0,
+      RoadBeatSection.videoFolder => compact ? 415.0 : 430.0,
+      RoadBeatSection.nowPlaying ||
+      RoadBeatSection.bluetooth => compact ? 530.0 : 458.0,
       RoadBeatSection.videoPlayer ||
       RoadBeatSection.videoFullscreen => compact ? 280.0 : 420.0,
     };
@@ -248,6 +308,17 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return MultiBlocListener(
       listeners: [
+        BlocListener<HomeCubit, HomeState>(
+          listenWhen: (prev, curr) =>
+              prev.activeSection != curr.activeSection &&
+              (prev.activeSection == RoadBeatSection.bluetooth ||
+                  curr.activeSection == RoadBeatSection.bluetooth),
+          listener: (context, curr) {
+            _maybeBt(
+              context,
+            )?.onTabActivated(curr.activeSection == RoadBeatSection.bluetooth);
+          },
+        ),
         BlocListener<HomeCubit, HomeState>(
           listenWhen: (prev, curr) =>
               !prev.usbNeedsAccess &&
@@ -350,7 +421,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             if (homeState.activeSection == RoadBeatSection.home)
               const UsbReadingBanner(),
-            SizedBox(height: context.s(compact ? 12 : 24)),
+            SizedBox(height: context.s(compact ? 14 : 20)),
             Expanded(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
@@ -365,9 +436,10 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             if (homeState.activeSection == RoadBeatSection.home ||
                 homeState.activeSection == RoadBeatSection.nowPlaying ||
+                homeState.activeSection == RoadBeatSection.bluetooth ||
                 homeState.activeSection == RoadBeatSection.videoPlayer ||
                 homeState.activeSection == RoadBeatSection.videoFullscreen) ...[
-              SizedBox(height: context.s(compact ? 10 : 24)),
+              SizedBox(height: context.s(compact ? 12 : 20)),
               _buildBottomDock(homeState.activeSection),
             ],
           ],
@@ -410,10 +482,10 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
+                    context.s(30),
+                    context.s(22),
                     context.s(32),
-                    context.s(24),
-                    context.s(36),
-                    context.s(24),
+                    context.s(22),
                   ),
                   child: content,
                 ),

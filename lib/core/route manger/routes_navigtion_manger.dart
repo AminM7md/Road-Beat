@@ -27,6 +27,8 @@ class RoutesNavigationManager {
         return _shellRoute(settings, initialSection: 'videoFolder');
       case Routes.videoPlayer:
         return _shellRoute(settings, initialSection: 'videoPlayer');
+      case Routes.bluetooth:
+        return _shellRoute(settings, initialSection: 'bluetooth');
       case Routes.home:
       default:
         return _shellRoute(settings);

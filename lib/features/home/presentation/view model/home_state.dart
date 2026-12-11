@@ -34,15 +34,19 @@ class HomeState extends Equatable {
       case RoadBeatSection.videoPlayer:
       case RoadBeatSection.videoFullscreen:
         return 2;
+      case RoadBeatSection.bluetooth:
+        return 3;
     }
   }
 
   String get statusBarLabel {
     switch (activeRailIndex) {
       case 1:
-        return 'ROAD BEAT / MUSIC';
+        return 'ROAD BEAT / AUDIO';
       case 2:
         return 'ROAD BEAT / VIDEO';
+      case 3:
+        return 'ROAD BEAT / BLUETOOTH';
       default:
         return 'LOCAL MEDIA';
     }

@@ -13,6 +13,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/colors.dart';
 import 'core/utils/local_storage_service.dart';
 import 'core/utils/system_device_service.dart';
+import 'features/bluetooth/presentation/view model/bluetooth_cubit.dart';
 import 'features/home/domin/entities/shell_preferences_entity.dart';
 import 'features/home/presentation/view model/home_cuibt.dart';
 import 'features/music/presentation/view model/music_cubit.dart';
@@ -65,6 +66,7 @@ class _RoadBeatAppState extends State<RoadBeatApp> with WidgetsBindingObserver {
   late final HomeCubit _home = sl<HomeCubit>();
   late final MusicCubit _music = sl<MusicCubit>();
   late final VideoCubit _video = sl<VideoCubit>();
+  late final BluetoothCubit _bluetooth = sl<BluetoothCubit>();
   late final SystemDeviceService _systemDevice = sl<SystemDeviceService>();
 
   StreamSubscription<void>? _screenOffSub;
@@ -132,7 +134,7 @@ class _RoadBeatAppState extends State<RoadBeatApp> with WidgetsBindingObserver {
       setState(() {
         _splashStatusLabel = _home.state.isUsbConnected
             ? 'Reading external USB (${names.isEmpty ? "USB Drive" : names.join(", ")})...'
-            : 'Loading music & video library...';
+            : 'Loading audio & video library...';
       });
     }
 
@@ -140,6 +142,7 @@ class _RoadBeatAppState extends State<RoadBeatApp> with WidgetsBindingObserver {
       await Future.wait([
         _music.initialize(),
         _video.initialize(),
+        _bluetooth.initialize(),
       ]).timeout(const Duration(seconds: 12), onTimeout: () => const []);
     } catch (_) {}
 
@@ -181,6 +184,7 @@ class _RoadBeatAppState extends State<RoadBeatApp> with WidgetsBindingObserver {
     await Future.wait([
       _music.pauseForCarScreenOff(),
       _video.pauseForCarScreenOff(),
+      _bluetooth.pauseIfPlaying(),
     ]);
   }
 
@@ -249,6 +253,7 @@ class _RoadBeatAppState extends State<RoadBeatApp> with WidgetsBindingObserver {
         BlocProvider<HomeCubit>.value(value: _home),
         BlocProvider<MusicCubit>.value(value: _music),
         BlocProvider<VideoCubit>.value(value: _video),
+        BlocProvider<BluetoothCubit>.value(value: _bluetooth),
       ],
       child: MaterialApp(
         title: 'Road Beat',

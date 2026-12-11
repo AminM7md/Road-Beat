@@ -6,6 +6,7 @@ import '../../../../core/theme/colors.dart';
 import '../../../../core/utils/duration_formatter.dart';
 import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
 import '../../../home/presentation/view model/home_cuibt.dart';
 import '../../../home/presentation/widgets/interactive_progress_bar.dart';
 import '../../../home/presentation/widgets/media_artwork_widget.dart';
@@ -190,7 +191,7 @@ class _InfoPanel extends StatelessWidget {
     );
     final album = Text(
       track == null
-          ? 'Open Music library to import tracks'
+          ? 'Open Audio library to import tracks'
           : '${track.album}${track.year != null ? '  ·  ${track.year}' : ''}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -328,6 +329,9 @@ class _InfoPanel extends StatelessWidget {
                   background: AppColors.accentButton,
                   onTap: () {
                     context.read<VideoCubit>().pauseIfPlaying();
+                    try {
+                      context.read<BluetoothCubit>().pauseIfPlaying();
+                    } catch (_) {}
                     cubit.togglePlayPause();
                   },
                 ),

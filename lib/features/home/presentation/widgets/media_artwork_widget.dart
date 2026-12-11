@@ -7,7 +7,7 @@ import '../../../../core/constant/app_assets.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/svg_icon.dart';
 
-enum MediaArtworkType { music, video }
+enum MediaArtworkType { music, video, bluetooth }
 
 class MediaArtworkWidget extends StatelessWidget {
   final String? filePath;
@@ -153,13 +153,19 @@ class _GeneratedArtworkPlaceholder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hash = (titleSeed ?? '').codeUnits.fold<int>(
-      type == MediaArtworkType.video ? 3 : 0,
+      switch (type) {
+        MediaArtworkType.video => 3,
+        MediaArtworkType.bluetooth => 7,
+        MediaArtworkType.music => 0,
+      },
       (acc, c) => (acc * 31 + c) & 0x7fffffff,
     );
     final palette = _palettes[hash % _palettes.length];
-    final iconAsset = type == MediaArtworkType.video
-        ? AppAssets.cardVideoBadge
-        : AppAssets.cardMusicBadge;
+    final iconAsset = switch (type) {
+      MediaArtworkType.video => AppAssets.cardVideoBadge,
+      MediaArtworkType.bluetooth => AppAssets.cardBluetoothBadge,
+      MediaArtworkType.music => AppAssets.cardMusicBadge,
+    };
 
     final small = (width != null && width! <= 80) ||
         (height != null && height! <= 80);

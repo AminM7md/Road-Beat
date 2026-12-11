@@ -5,6 +5,7 @@ import '../../../../core/theme/colors.dart';
 import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/media_source_badge.dart';
 import '../../../../core/widgets/screen_header.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
 import '../../../home/domin/entities/shell_preferences_entity.dart';
 import '../../../home/presentation/view model/home_cuibt.dart';
 import '../../../video/presentation/view model/video_cubit.dart';
@@ -39,8 +40,8 @@ class MusicFolderView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ScreenHeader(
-              title: folder?.name ?? 'Music Folder',
-              subtitle: '$sourceText  /  Music  /  Folder',
+              title: folder?.name ?? 'Audio Folder',
+              subtitle: '$sourceText  /  Audio  /  Folder',
               onBack: homeCubit.goBackFromSubScreen,
               actions: [
                 MediaSourceBadge(
@@ -51,7 +52,7 @@ class MusicFolderView extends StatelessWidget {
                 ),
               ],
             ),
-            SizedBox(height: context.s(compact ? 16 : 32)),
+            SizedBox(height: context.s(compact ? 16 : 26)),
             Expanded(
               child: folderTracks.isEmpty
                   ? Center(
@@ -91,6 +92,11 @@ class MusicFolderView extends StatelessWidget {
                               isCurrentPlaying: isThisPlaying,
                               onTapPlay: () {
                                 context.read<VideoCubit>().pauseIfPlaying();
+                                try {
+                                  context
+                                      .read<BluetoothCubit>()
+                                      .pauseIfPlaying();
+                                } catch (_) {}
                                 if (state.currentTrack?.id == track.id) {
                                   musicCubit.togglePlayPause();
                                 } else {
@@ -103,6 +109,11 @@ class MusicFolderView extends StatelessWidget {
                               },
                               onTapCard: () {
                                 context.read<VideoCubit>().pauseIfPlaying();
+                                try {
+                                  context
+                                      .read<BluetoothCubit>()
+                                      .pauseIfPlaying();
+                                } catch (_) {}
                                 musicCubit.playTrack(
                                   track,
                                   queue: folderTracks,

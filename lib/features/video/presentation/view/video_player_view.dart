@@ -12,6 +12,7 @@ import '../../../../core/widgets/svg_icon.dart';
 import '../../../home/presentation/view model/home_cuibt.dart';
 import '../../../home/presentation/widgets/interactive_progress_bar.dart';
 import '../../../home/presentation/widgets/media_artwork_widget.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
 import '../../../music/presentation/view model/music_cubit.dart';
 import '../view model/video_cubit.dart';
 import '../view model/video_state.dart';
@@ -107,6 +108,9 @@ class VideoPlayerView extends StatelessWidget {
                         GestureDetector(
                           onTap: () {
                             context.read<MusicCubit>().pauseIfPlaying();
+                            try {
+                              context.read<BluetoothCubit>().pauseIfPlaying();
+                            } catch (_) {}
                             videoCubit.togglePlayPause();
                           },
                           child: ColoredBox(
@@ -259,6 +263,9 @@ class VideoPlayerDock extends StatelessWidget {
 
           void togglePlay() {
             context.read<MusicCubit>().pauseIfPlaying();
+            try {
+              context.read<BluetoothCubit>().pauseIfPlaying();
+            } catch (_) {}
             videoCubit.togglePlayPause();
           }
 

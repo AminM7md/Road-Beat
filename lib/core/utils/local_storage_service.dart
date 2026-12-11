@@ -108,7 +108,7 @@ class LocalStorageService {
       _setString(StorageKeys.audioRepeatMode, mode);
 
   String get audioBreadcrumb =>
-      _getString(StorageKeys.audioSourceBreadcrumb) ?? 'USB  /  Music';
+      _getString(StorageKeys.audioSourceBreadcrumb) ?? 'USB  /  Audio';
   Future<bool> setAudioBreadcrumb(String value) =>
       _setString(StorageKeys.audioSourceBreadcrumb, value);
 

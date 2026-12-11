@@ -9,6 +9,7 @@ import 'package:road_beat/core/route manger/routes_navigtion_manger.dart';
 import 'package:road_beat/core/theme/app_theme.dart';
 import 'package:road_beat/core/utils/local_storage_service.dart';
 import 'package:road_beat/core/utils/system_device_service.dart';
+import 'package:road_beat/features/bluetooth/presentation/view model/bluetooth_cubit.dart';
 import 'package:road_beat/features/home/data/datasources/home_local_datasource.dart';
 import 'package:road_beat/features/home/data/repositories/home_repository_impl.dart';
 import 'package:road_beat/features/home/domin/entities/shell_preferences_entity.dart';
@@ -203,7 +204,7 @@ void main() {
       );
 
       await homeCubit.navigateTo(RoadBeatSection.nowPlaying);
-      expect(homeCubit.state.statusBarLabel, 'ROAD BEAT / MUSIC');
+      expect(homeCubit.state.statusBarLabel, 'ROAD BEAT / AUDIO');
 
       await musicCubit.playTrack(sampleTracks[1], queue: sampleTracks);
       await musicCubit.setVolume(0.8);
@@ -284,9 +285,11 @@ void main() {
         systemDevice: sysDevice,
         enablePlatformPlayer: false,
       );
+      final bluetoothCubit = BluetoothCubit(systemDevice: sysDevice);
 
       await musicCubit.initialize();
       await videoCubit.initialize();
+      await bluetoothCubit.initialize();
       expect(musicRepo.loadCount, 1);
       expect(videoRepo.loadCount, 1);
 
@@ -296,6 +299,7 @@ void main() {
             BlocProvider<HomeCubit>.value(value: homeCubit),
             BlocProvider<MusicCubit>.value(value: musicCubit),
             BlocProvider<VideoCubit>.value(value: videoCubit),
+            BlocProvider<BluetoothCubit>.value(value: bluetoothCubit),
           ],
           child: MaterialApp(
             theme: AppTheme.darkTheme,
@@ -316,7 +320,7 @@ void main() {
       await tester.tap(find.text('USB disconnected'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('No USB connected'), findsOneWidget);
-      expect(find.text('Scan Music Folder'), findsNothing);
+      expect(find.text('Scan Audio Folder'), findsNothing);
       expect(find.text('Select Audio Files'), findsNothing);
       await tester.tapAt(const Offset(10, 10));
       await tester.pump(const Duration(milliseconds: 300));
@@ -349,17 +353,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('LIFE STEPS'), findsOneWidget);
       expect(find.text('SanDisk RoadBeat'), findsOneWidget);
-      expect(find.text('Scan Music Folder'), findsNothing);
+      expect(find.text('Scan Audio Folder'), findsNothing);
       expect(find.text('Select Video Files'), findsNothing);
       await tester.tapAt(const Offset(10, 10));
       await tester.pump(const Duration(milliseconds: 300));
 
       // Navigate across screens & verify External USB vs On Device filters
-      await tester.tap(find.text('Music').last);
+      expect(find.text('Music'), findsNothing);
+      await tester.tap(find.text('Audio').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('ROAD BEAT / MUSIC'), findsOneWidget);
-      expect(find.text('Music library'), findsOneWidget);
+      expect(find.text('ROAD BEAT / AUDIO'), findsOneWidget);
+      expect(find.text('Audio library'), findsOneWidget);
       expect(find.text('External USB (1)'), findsOneWidget);
       expect(find.text('On Device (1)'), findsOneWidget);
       expect(musicCubit.state.libraryMode, MusicLibraryMode.folders);
@@ -368,7 +373,7 @@ void main() {
       await tester.tap(find.text('Device favorites'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('On Device  /  Music  /  Folder'), findsOneWidget);
+      expect(find.text('On Device  /  Audio  /  Folder'), findsOneWidget);
 
       await tester.tap(find.text('Ocean Eyes'));
       await tester.pump();
@@ -406,10 +411,62 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('VIDEO PLAYBACK PREVIEW'), findsOneWidget);
 
+      // Navigate to Bluetooth tab & verify phone connection, cover image path, and full audio controls
+      final tempBtArt = File(
+        p.join(Directory.systemTemp.path, 'road_beat_phone_cover_test.jpg'),
+      )..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
+
+      sysDevice.setMockBluetoothStatus(
+        BluetoothAudioSnapshot(
+          enabled: true,
+          isConnected: true,
+          deviceName: 'Pixel 9 Pro',
+          deviceAddress: 'AA:BB:CC:11:22:33',
+          pairedDevices: const [
+            BluetoothPairedDevice(
+              name: 'Pixel 9 Pro',
+              address: 'AA:BB:CC:11:22:33',
+              isConnected: true,
+            ),
+          ],
+          isPlaying: true,
+          title: 'Starboy',
+          artist: 'The Weeknd',
+          album: 'Starboy Deluxe',
+          artworkPath: tempBtArt.path,
+          positionMs: 42000,
+          durationMs: 230000,
+        ),
+      );
+
+      await tester.tap(find.text('Bluetooth').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('ROAD BEAT / BLUETOOTH'), findsOneWidget);
+      expect(find.text('BLUETOOTH AUDIO'), findsOneWidget);
+      expect(find.text('Pixel 9 Pro'), findsWidgets);
+      expect(find.text('Starboy'), findsOneWidget);
+      expect(find.text('The Weeknd'), findsOneWidget);
+      expect(bluetoothCubit.state.artworkPath, equals(tempBtArt.path));
+
+      await bluetoothCubit.toggleShuffle();
+      expect(bluetoothCubit.state.isShuffle, isTrue);
+      await bluetoothCubit.cycleRepeatMode();
+      expect(bluetoothCubit.state.repeatMode, AudioRepeatMode.all);
+      await bluetoothCubit.seek(const Duration(seconds: 90));
+      expect(bluetoothCubit.state.position, const Duration(seconds: 90));
+      await bluetoothCubit.togglePlayPause();
+      expect(bluetoothCubit.state.isPlaying, isFalse);
+
       addTearDown(() async {
+        if (tempBtArt.existsSync()) {
+          tempBtArt.deleteSync();
+        }
         await homeCubit.close();
         await musicCubit.close();
         await videoCubit.close();
+        await bluetoothCubit.close();
         await sysDevice.dispose();
       });
     },

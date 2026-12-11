@@ -54,7 +54,7 @@ class MusicState extends Equatable {
     this.repeatMode = AudioRepeatMode.off,
     this.sourceFilter = MediaSourceFilter.all,
     this.libraryMode = MusicLibraryMode.folders,
-    this.sourceBreadcrumb = 'On Device  /  Music',
+    this.sourceBreadcrumb = 'On Device  /  Audio',
     this.errorMessage,
   });
 

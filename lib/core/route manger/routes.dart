@@ -9,4 +9,5 @@ class Routes {
   static const String videoFolder = '/video/folder';
   static const String videoPlayer = '/video/player';
   static const String videoFullscreen = '/video/fullscreen';
+  static const String bluetooth = '/bluetooth';
 }

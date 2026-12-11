@@ -72,8 +72,8 @@ class MusicTrackEntity extends Equatable {
       albumArtUri: map['albumArtUri']?.toString(),
       title: map['title']?.toString() ?? 'Audio',
       artist: map['artist']?.toString() ?? 'Unknown Artist',
-      album: map['album']?.toString() ?? 'Music',
-      folderName: map['folderName']?.toString() ?? 'Music',
+      album: map['album']?.toString() ?? 'Audio',
+      folderName: map['folderName']?.toString() ?? 'Audio',
       folderPath: map['folderPath']?.toString() ?? '',
       duration: Duration(
         milliseconds: (map['durationMs'] as num?)?.toInt() ?? 0,

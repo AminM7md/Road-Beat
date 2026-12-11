@@ -1,5 +1,6 @@
 import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../features/bluetooth/presentation/view model/bluetooth_cubit.dart';
 import '../../features/home/data/datasources/home_local_datasource.dart';
 import '../../features/home/data/repositories/home_repository_impl.dart';
 import '../../features/home/domin/repositories/home_repository.dart';
@@ -102,5 +103,8 @@ Future<void> setupServiceLocator({SharedPreferences? prefsOverride}) async {
       sl<LocalStorageService>(),
       systemDevice: sl<SystemDeviceService>(),
     ),
+  );
+  sl.registerLazySingleton<BluetoothCubit>(
+    () => BluetoothCubit(systemDevice: sl<SystemDeviceService>()),
   );
 }

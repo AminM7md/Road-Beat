@@ -116,6 +116,60 @@ class NativeMediaDetails {
   });
 }
 
+class BluetoothPairedDevice {
+  final String name;
+  final String address;
+  final bool isConnected;
+
+  const BluetoothPairedDevice({
+    required this.name,
+    required this.address,
+    this.isConnected = false,
+  });
+}
+
+class BluetoothAudioSnapshot {
+  final bool supported;
+  final bool enabled;
+  final bool hasPermission;
+  final bool notificationAccess;
+  final bool isConnected;
+  final String? deviceName;
+  final String? deviceAddress;
+  final List<BluetoothPairedDevice> pairedDevices;
+  final bool isPlaying;
+  final String? title;
+  final String? artist;
+  final String? album;
+  final String? artworkPath;
+  final int positionMs;
+  final int durationMs;
+  final double playbackSpeed;
+  final bool isShuffle;
+  final String repeatMode;
+
+  const BluetoothAudioSnapshot({
+    this.supported = true,
+    this.enabled = false,
+    this.hasPermission = true,
+    this.notificationAccess = true,
+    this.isConnected = false,
+    this.deviceName,
+    this.deviceAddress,
+    this.pairedDevices = const [],
+    this.isPlaying = false,
+    this.title,
+    this.artist,
+    this.album,
+    this.artworkPath,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.playbackSpeed = 1.0,
+    this.isShuffle = false,
+    this.repeatMode = 'off',
+  });
+}
+
 /// Bridges native Android USB attach/mount state, unified MediaStore & USB media
 /// discovery, serialized media permissions, per-file thumbnail/artwork cache,
 /// and system media volume (`AudioManager.STREAM_MUSIC`).
@@ -132,11 +186,14 @@ class SystemDeviceService {
   final _mediaKeyController = StreamController<MediaKeyCommand>.broadcast();
   final _screenOffController = StreamController<void>.broadcast();
   final _autoResumeController = StreamController<void>.broadcast();
+  final _bluetoothController =
+      StreamController<BluetoothAudioSnapshot>.broadcast();
 
   StreamSubscription<dynamic>? _eventSub;
   Future<bool>? _inFlightPermissionRequest;
   String? _cachedPersistentDir;
   UsbDeviceStatus _usbStatus = const UsbDeviceStatus();
+  BluetoothAudioSnapshot _bluetoothStatus = const BluetoothAudioSnapshot();
   double _fallbackVolume = 0.65;
   bool _fallbackMuted = false;
 
@@ -152,7 +209,10 @@ class SystemDeviceService {
   Stream<MediaKeyCommand> get mediaKeyStream => _mediaKeyController.stream;
   Stream<void> get screenOffStream => _screenOffController.stream;
   Stream<void> get autoResumeStream => _autoResumeController.stream;
+  Stream<BluetoothAudioSnapshot> get bluetoothStream =>
+      _bluetoothController.stream;
   UsbDeviceStatus get currentUsbStatus => _usbStatus;
+  BluetoothAudioSnapshot get currentBluetoothStatus => _bluetoothStatus;
 
   void _startListening() {
     try {
@@ -193,6 +253,12 @@ class SystemDeviceService {
         } else if (type == 'auto_resume') {
           if (!_autoResumeController.isClosed) {
             _autoResumeController.add(null);
+          }
+        } else if (type == 'bluetooth') {
+          final snap = _parseBluetoothSnapshot(event);
+          _bluetoothStatus = snap;
+          if (!_bluetoothController.isClosed) {
+            _bluetoothController.add(snap);
           }
         }
       }, onError: (_) {});
@@ -283,7 +349,7 @@ class SystemDeviceService {
                 artworkChecked: item['artworkChecked'] == true,
                 folderName:
                     item['folderName']?.toString() ??
-                    (isVideo ? 'Videos' : 'Music'),
+                    (isVideo ? 'Videos' : 'Audio'),
                 folderPath: item['folderPath']?.toString() ?? '',
                 storageLabel:
                     item['storageLabel']?.toString() ??
@@ -540,6 +606,220 @@ class SystemDeviceService {
     }
   }
 
+  Future<bool> ensureBluetoothPermissions() async {
+    if (!enablePlatformChannel || !Platform.isAndroid) return true;
+    try {
+      final statuses = await [
+        Permission.bluetoothConnect,
+        Permission.bluetoothScan,
+      ].request();
+      final connectStatus = statuses[Permission.bluetoothConnect];
+      return connectStatus == null ||
+          connectStatus.isGranted ||
+          connectStatus.isLimited;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<BluetoothAudioSnapshot> getBluetoothStatus() async {
+    if (enablePlatformChannel && Platform.isAndroid) {
+      try {
+        final raw = await _methods.invokeMethod<dynamic>('getBluetoothStatus');
+        if (raw is Map && raw.isNotEmpty) {
+          _bluetoothStatus = _parseBluetoothSnapshot(raw);
+          return _bluetoothStatus;
+        }
+      } catch (_) {}
+    }
+    return _bluetoothStatus;
+  }
+
+  Future<void> sendBluetoothCommand(
+    String command, {
+    int positionMs = 0,
+  }) async {
+    if (enablePlatformChannel && Platform.isAndroid) {
+      try {
+        await _methods.invokeMethod<dynamic>('bluetoothCommand', {
+          'command': command,
+          'positionMs': positionMs,
+        });
+        return;
+      } catch (_) {}
+    }
+    // Fallback mock behavior for desktop/tests
+    switch (command) {
+      case 'play':
+        setMockBluetoothStatus(_copyBluetooth(isPlaying: true));
+        break;
+      case 'pause':
+        setMockBluetoothStatus(_copyBluetooth(isPlaying: false));
+        break;
+      case 'play_pause':
+        setMockBluetoothStatus(
+          _copyBluetooth(isPlaying: !_bluetoothStatus.isPlaying),
+        );
+        break;
+      case 'seek':
+        setMockBluetoothStatus(_copyBluetooth(positionMs: positionMs));
+        break;
+      case 'toggle_shuffle':
+        setMockBluetoothStatus(
+          _copyBluetooth(isShuffle: !_bluetoothStatus.isShuffle),
+        );
+        break;
+      case 'cycle_repeat':
+        final nextRepeat = switch (_bluetoothStatus.repeatMode) {
+          'off' => 'all',
+          'all' => 'one',
+          _ => 'off',
+        };
+        setMockBluetoothStatus(_copyBluetooth(repeatMode: nextRepeat));
+        break;
+    }
+  }
+
+  Future<bool> connectBluetoothDevice(String address) async {
+    if (enablePlatformChannel && Platform.isAndroid) {
+      try {
+        final ok = await _methods.invokeMethod<bool>('connectBluetoothDevice', {
+          'address': address,
+        });
+        return ok ?? false;
+      } catch (_) {
+        return false;
+      }
+    }
+    final updated = _bluetoothStatus.pairedDevices
+        .map(
+          (d) => BluetoothPairedDevice(
+            name: d.name,
+            address: d.address,
+            isConnected: d.address == address,
+          ),
+        )
+        .toList(growable: false);
+    final match = updated.where((d) => d.isConnected).firstOrNull;
+    setMockBluetoothStatus(
+      _copyBluetooth(
+        isConnected: match != null,
+        deviceName: match?.name,
+        deviceAddress: match?.address,
+        pairedDevices: updated,
+      ),
+    );
+    return match != null;
+  }
+
+  Future<void> setBluetoothAudioActive(bool active) async {
+    if (!enablePlatformChannel || !Platform.isAndroid) return;
+    try {
+      await _methods.invokeMethod<dynamic>('setBluetoothAudioActive', {
+        'active': active,
+      });
+    } catch (_) {}
+  }
+
+  Future<bool> openBluetoothSettings() async {
+    if (!enablePlatformChannel || !Platform.isAndroid) return false;
+    try {
+      return await _methods.invokeMethod<bool>('openBluetoothSettings') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> openMediaAccessSettings() async {
+    if (!enablePlatformChannel || !Platform.isAndroid) return false;
+    try {
+      return await _methods.invokeMethod<bool>('openMediaAccessSettings') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void setMockBluetoothStatus(BluetoothAudioSnapshot snapshot) {
+    _bluetoothStatus = snapshot;
+    if (!_bluetoothController.isClosed) {
+      _bluetoothController.add(snapshot);
+    }
+  }
+
+  BluetoothAudioSnapshot _copyBluetooth({
+    bool? isConnected,
+    String? deviceName,
+    String? deviceAddress,
+    List<BluetoothPairedDevice>? pairedDevices,
+    bool? isPlaying,
+    int? positionMs,
+    bool? isShuffle,
+    String? repeatMode,
+  }) {
+    return BluetoothAudioSnapshot(
+      supported: _bluetoothStatus.supported,
+      enabled: _bluetoothStatus.enabled,
+      hasPermission: _bluetoothStatus.hasPermission,
+      notificationAccess: _bluetoothStatus.notificationAccess,
+      isConnected: isConnected ?? _bluetoothStatus.isConnected,
+      deviceName: deviceName ?? _bluetoothStatus.deviceName,
+      deviceAddress: deviceAddress ?? _bluetoothStatus.deviceAddress,
+      pairedDevices: pairedDevices ?? _bluetoothStatus.pairedDevices,
+      isPlaying: isPlaying ?? _bluetoothStatus.isPlaying,
+      title: _bluetoothStatus.title,
+      artist: _bluetoothStatus.artist,
+      album: _bluetoothStatus.album,
+      artworkPath: _bluetoothStatus.artworkPath,
+      positionMs: positionMs ?? _bluetoothStatus.positionMs,
+      durationMs: _bluetoothStatus.durationMs,
+      playbackSpeed: _bluetoothStatus.playbackSpeed,
+      isShuffle: isShuffle ?? _bluetoothStatus.isShuffle,
+      repeatMode: repeatMode ?? _bluetoothStatus.repeatMode,
+    );
+  }
+
+  BluetoothAudioSnapshot _parseBluetoothSnapshot(Map<dynamic, dynamic> raw) {
+    final rawPaired = raw['pairedDevices'];
+    final paired = <BluetoothPairedDevice>[];
+    if (rawPaired is List) {
+      for (final item in rawPaired) {
+        if (item is! Map) continue;
+        final addr = item['address']?.toString() ?? '';
+        if (addr.isEmpty) continue;
+        paired.add(
+          BluetoothPairedDevice(
+            name: item['name']?.toString() ?? addr,
+            address: addr,
+            isConnected: item['connected'] == true,
+          ),
+        );
+      }
+    }
+    final art = raw['artworkPath']?.toString();
+    return BluetoothAudioSnapshot(
+      supported: raw['supported'] != false,
+      enabled: raw['enabled'] == true,
+      hasPermission: raw['hasPermission'] != false,
+      notificationAccess: raw['notificationAccess'] != false,
+      isConnected: raw['connected'] == true,
+      deviceName: raw['deviceName']?.toString(),
+      deviceAddress: raw['deviceAddress']?.toString(),
+      pairedDevices: List<BluetoothPairedDevice>.unmodifiable(paired),
+      isPlaying: raw['playing'] == true,
+      title: raw['title']?.toString(),
+      artist: raw['artist']?.toString(),
+      album: raw['album']?.toString(),
+      artworkPath: (art != null && art.isNotEmpty) ? art : null,
+      positionMs: (raw['positionMs'] as num?)?.toInt() ?? 0,
+      durationMs: (raw['durationMs'] as num?)?.toInt() ?? 0,
+      playbackSpeed: (raw['playbackSpeed'] as num?)?.toDouble() ?? 1.0,
+      isShuffle: raw['shuffle'] == true,
+      repeatMode: raw['repeatMode']?.toString() ?? 'off',
+    );
+  }
+
   Future<void> dispose() async {
     await _eventSub?.cancel();
     unawaited(_usbController.close());
@@ -548,5 +828,6 @@ class SystemDeviceService {
     unawaited(_mediaKeyController.close());
     unawaited(_screenOffController.close());
     unawaited(_autoResumeController.close());
+    unawaited(_bluetoothController.close());
   }
 }

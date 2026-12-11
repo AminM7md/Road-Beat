@@ -646,7 +646,7 @@ class MusicCubit extends Cubit<MusicState> {
       final fromUsb = items.any((t) => t.isFromUsb);
       return MusicFolderEntity(
         id: e.key,
-        name: names[e.key] ?? 'Music',
+        name: names[e.key] ?? 'Audio',
         path: paths[e.key] ?? e.key,
         tracks: items,
         isFromUsb: fromUsb,

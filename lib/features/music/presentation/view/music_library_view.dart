@@ -8,6 +8,7 @@ import '../../../../core/widgets/empty_library_placeholder.dart';
 import '../../../../core/widgets/import_menu_button.dart';
 import '../../../../core/widgets/media_source_badge.dart';
 import '../../../../core/widgets/screen_header.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
 import '../../../home/domin/entities/shell_preferences_entity.dart';
 import '../../../home/presentation/view model/home_cuibt.dart';
 import '../../domin/entities/music_folder_entity.dart';
@@ -39,28 +40,28 @@ class MusicLibraryView extends StatelessWidget {
         final visibleTracks = state.filteredTracks;
 
         final subtitle = switch (state.sourceFilter) {
-          MediaSourceFilter.all => 'External USB & On Device  /  Music',
-          MediaSourceFilter.usb => 'External USB  /  Music',
-          MediaSourceFilter.device => 'On Device  /  Music',
+          MediaSourceFilter.all => 'External USB & On Device  /  Audio',
+          MediaSourceFilter.usb => 'External USB  /  Audio',
+          MediaSourceFilter.device => 'On Device  /  Audio',
         };
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ScreenHeader(
-              title: 'Music library',
+              title: 'Audio library',
               subtitle: subtitle,
               actions: [
                 ImportMenuButton(
                   label: '+ Import',
-                  folderLabel: 'Scan Music / USB Folder',
+                  folderLabel: 'Scan Audio / USB Folder',
                   filesLabel: 'Select Audio Files',
                   onScanFolder: musicCubit.importAudioFolder,
                   onPickFiles: musicCubit.importAudioFiles,
                 ),
               ],
             ),
-            SizedBox(height: context.s(compact ? 10 : 14)),
+            SizedBox(height: context.s(compact ? 12 : 16)),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -84,7 +85,7 @@ class MusicLibraryView extends StatelessWidget {
                   ),
                   SizedBox(width: context.s(10)),
                   _MusicLibraryModeButton(
-                    label: 'All music',
+                    label: 'All audio',
                     count: visibleTracks.length,
                     icon: Icons.grid_view_rounded,
                     selected: state.libraryMode == MusicLibraryMode.tracks,
@@ -94,7 +95,7 @@ class MusicLibraryView extends StatelessWidget {
                 ],
               ),
             ),
-            SizedBox(height: context.s(compact ? 10 : 14)),
+            SizedBox(height: context.s(compact ? 12 : 16)),
             Expanded(
               child: state.isLoading
                   ? const Center(
@@ -138,8 +139,9 @@ class MusicLibraryView extends StatelessWidget {
             : (state.sourceFilter == MediaSourceFilter.device
                   ? 'No audio files on this device'
                   : 'No audio files found yet'),
-        message: 'Connect an external USB drive or select a Music folder to load MP3, FLAC, WAV, and M4A tracks.',
-        scanLabel: 'Scan Music Folder',
+        message:
+            'Connect an external USB drive or select an Audio folder to load MP3, FLAC, WAV, and M4A tracks.',
+        scanLabel: 'Scan Audio Folder',
         pickLabel: 'Select Audio Files',
         onScan: musicCubit.importAudioFolder,
         onPick: musicCubit.importAudioFiles,
@@ -147,11 +149,11 @@ class MusicLibraryView extends StatelessWidget {
     }
     final compact = context.isCompact;
     return GridView.builder(
-      padding: EdgeInsets.only(bottom: context.s(8)),
+      padding: EdgeInsets.only(bottom: context.s(12)),
       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: context.s(compact ? 340 : 390),
-        mainAxisSpacing: context.s(14),
-        crossAxisSpacing: context.s(14),
+        mainAxisSpacing: context.s(16),
+        crossAxisSpacing: context.s(16),
         childAspectRatio: 1.12,
       ),
       itemCount: tracks.length,
@@ -165,6 +167,9 @@ class MusicLibraryView extends StatelessWidget {
           isCurrentPlaying: isPlaying,
           onTapPlay: () {
             context.read<VideoCubit>().pauseIfPlaying();
+            try {
+              context.read<BluetoothCubit>().pauseIfPlaying();
+            } catch (_) {}
             if (state.currentTrack?.id == track.id) {
               musicCubit.togglePlayPause();
             } else {
@@ -177,6 +182,9 @@ class MusicLibraryView extends StatelessWidget {
           },
           onTapCard: () {
             context.read<VideoCubit>().pauseIfPlaying();
+            try {
+              context.read<BluetoothCubit>().pauseIfPlaying();
+            } catch (_) {}
             musicCubit.playTrack(
               track,
               queue: tracks,
@@ -205,8 +213,8 @@ class MusicLibraryView extends StatelessWidget {
                   ? 'No audio folders on this device'
                   : 'No audio folders found yet'),
         message:
-            'Connect an external USB drive or select a Music folder to load MP3, FLAC, WAV, and M4A tracks.',
-        scanLabel: 'Scan Music Folder',
+            'Connect an external USB drive or select an Audio folder to load MP3, FLAC, WAV, and M4A tracks.',
+        scanLabel: 'Scan Audio Folder',
         pickLabel: 'Select Audio Files',
         onScan: musicCubit.importAudioFolder,
         onPick: musicCubit.importAudioFiles,
@@ -214,12 +222,12 @@ class MusicLibraryView extends StatelessWidget {
     }
     final compact = context.isCompact;
     return GridView.builder(
-      padding: EdgeInsets.only(bottom: context.s(8)),
+      padding: EdgeInsets.only(bottom: context.s(12)),
       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: compact ? 640 : context.s(420),
-        mainAxisExtent: context.s(compact ? 82 : 90),
-        mainAxisSpacing: context.s(12),
-        crossAxisSpacing: context.s(14),
+        mainAxisExtent: context.s(compact ? 84 : 92),
+        mainAxisSpacing: context.s(14),
+        crossAxisSpacing: context.s(16),
       ),
       itemCount: folders.length,
       itemBuilder: (context, index) {

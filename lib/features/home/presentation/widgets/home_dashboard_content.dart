@@ -8,6 +8,8 @@ import '../../../../core/constant/app_assets.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/svg_icon.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_cubit.dart';
+import '../../../bluetooth/presentation/view model/bluetooth_state.dart';
 import '../../../music/domin/entities/music_track_entity.dart';
 import '../../../music/presentation/view model/music_cubit.dart';
 import '../../../music/presentation/view model/music_state.dart';
@@ -91,7 +93,7 @@ class _HomeDashboardContentState extends State<HomeDashboardContent> {
         final chosenTrack = _pickRandomTrackWithArtwork(musicState.tracks);
         return RepaintBoundary(
           child: _MediaHeroCard(
-            title: 'Music',
+            title: 'Audio',
             subtitle: _sourceSubtitle(
               total: musicState.tracks.length,
               usbCount: musicState.usbTrackCount,
@@ -141,6 +143,55 @@ class _HomeDashboardContentState extends State<HomeDashboardContent> {
       },
     );
 
+    BluetoothCubit? btCubit;
+    try {
+      btCubit = context.read<BluetoothCubit>();
+    } catch (_) {
+      btCubit = null;
+    }
+
+    final bluetoothCard = btCubit == null
+        ? RepaintBoundary(
+            child: _MediaHeroCard(
+              title: 'Bluetooth',
+              subtitle: 'Phone audio · Cover art & controls',
+              badgeLabel: 'PHONE AUDIO',
+              artworkType: MediaArtworkType.bluetooth,
+              iconAsset: AppAssets.cardBluetoothBadge,
+              onTap: () => context.read<HomeCubit>().navigateTo(
+                RoadBeatSection.bluetooth,
+              ),
+            ),
+          )
+        : BlocBuilder<BluetoothCubit, BluetoothState>(
+            buildWhen: (prev, curr) =>
+                prev.isConnected != curr.isConnected ||
+                prev.deviceName != curr.deviceName ||
+                prev.title != curr.title ||
+                prev.artworkPath != curr.artworkPath ||
+                prev.isPlaying != curr.isPlaying,
+            builder: (context, btState) {
+              final subtitle = btState.isConnected
+                  ? (btState.title != null && btState.title!.isNotEmpty
+                        ? '${btState.deviceName ?? "Phone"} · ${btState.title}'
+                        : '${btState.deviceName ?? "Phone"} · Ready to stream')
+                  : 'Connect phone · Direct A2DP audio';
+              return RepaintBoundary(
+                child: _MediaHeroCard(
+                  title: 'Bluetooth',
+                  subtitle: subtitle,
+                  badgeLabel: btState.isConnected ? 'CONNECTED' : 'PHONE AUDIO',
+                  artworkPath: btState.artworkPath,
+                  artworkType: MediaArtworkType.bluetooth,
+                  iconAsset: AppAssets.cardBluetoothBadge,
+                  onTap: () => context.read<HomeCubit>().navigateTo(
+                    RoadBeatSection.bluetooth,
+                  ),
+                ),
+              );
+            },
+          );
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final ultraShort =
@@ -175,7 +226,7 @@ class _HomeDashboardContentState extends State<HomeDashboardContent> {
             ),
             SizedBox(
               height: context.s(
-                ultraShort ? (compact ? 8 : 12) : (compact ? 16 : 28),
+                ultraShort ? (compact ? 8 : 12) : (compact ? 14 : 24),
               ),
             ),
             Expanded(
@@ -183,15 +234,19 @@ class _HomeDashboardContentState extends State<HomeDashboardContent> {
                   ? Column(
                       children: [
                         Expanded(child: musicCard),
-                        SizedBox(height: context.s(ultraShort ? 10 : 14)),
+                        SizedBox(height: context.s(ultraShort ? 8 : 12)),
                         Expanded(child: videoCard),
+                        SizedBox(height: context.s(ultraShort ? 8 : 12)),
+                        Expanded(child: bluetoothCard),
                       ],
                     )
                   : Row(
                       children: [
                         Expanded(child: musicCard),
-                        SizedBox(width: context.s(24)),
+                        SizedBox(width: context.s(20)),
                         Expanded(child: videoCard),
+                        SizedBox(width: context.s(20)),
+                        Expanded(child: bluetoothCard),
                       ],
                     ),
             ),
@@ -335,46 +390,65 @@ class _MediaHeroCard extends StatelessWidget {
                     );
                   }
 
+                  final narrowCard = cardBox.maxWidth < context.s(245);
                   return Padding(
-                    padding: EdgeInsets.all(context.s(compact ? 16 : 24)),
+                    padding: EdgeInsets.all(
+                      context.s(compact || narrowCard ? 16 : 22),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
                             Container(
-                              width: badgeBox,
-                              height: badgeBox,
+                              width: narrowCard ? context.s(44) : badgeBox,
+                              height: narrowCard ? context.s(44) : badgeBox,
                               decoration: BoxDecoration(
                                 color: AppColors.heroCardSurface,
                                 borderRadius: BorderRadius.circular(
-                                  context.s(16),
+                                  context.s(15),
                                 ),
                               ),
                               child: Center(
-                                child: SvgIcon(iconAsset, size: 28),
-                              ),
-                            ),
-                            const Spacer(),
-                            Container(
-                              height: context.s(32),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: context.s(16),
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.badgeSurface,
-                                borderRadius: BorderRadius.circular(
-                                  context.s(16),
+                                child: SvgIcon(
+                                  iconAsset,
+                                  size: narrowCard ? 22 : 26,
                                 ),
                               ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                badgeLabel,
-                                style: TextStyle(
-                                  color: AppColors.textBadge,
-                                  fontSize: context.fs(10),
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.4,
+                            ),
+                            SizedBox(width: context.s(8)),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: Container(
+                                  height: context.s(30),
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: context.s(narrowCard ? 10 : 14),
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.badgeSurface,
+                                    borderRadius: BorderRadius.circular(
+                                      context.s(15),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          badgeLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: AppColors.textBadge,
+                                            fontSize: context.fs(9.5),
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: 0.4,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -395,7 +469,11 @@ class _MediaHeroCard extends StatelessWidget {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: AppColors.textWhite,
-                                      fontSize: context.fs(compact ? 28 : 38),
+                                      fontSize: context.fs(
+                                        compact
+                                            ? 26
+                                            : (narrowCard ? 26 : 34),
+                                      ),
                                       fontWeight: FontWeight.w600,
                                       height: 1.15,
                                     ),
@@ -407,16 +485,18 @@ class _MediaHeroCard extends StatelessWidget {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: AppColors.textCardSubtitle,
-                                      fontSize: context.fs(compact ? 14 : 16),
+                                      fontSize: context.fs(
+                                        compact || narrowCard ? 13 : 15,
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            SizedBox(width: context.s(12)),
+                            SizedBox(width: context.s(10)),
                             Container(
-                              width: arrowBox,
-                              height: arrowBox,
+                              width: narrowCard ? context.tap(48) : arrowBox,
+                              height: narrowCard ? context.tap(48) : arrowBox,
                               decoration: const BoxDecoration(
                                 color: AppColors.accentCardAction,
                                 shape: BoxShape.circle,
@@ -424,7 +504,7 @@ class _MediaHeroCard extends StatelessWidget {
                               child: Center(
                                 child: SvgIcon(
                                   AppAssets.cardArrowRight,
-                                  size: 24,
+                                  size: narrowCard ? 20 : 24,
                                 ),
                               ),
                             ),

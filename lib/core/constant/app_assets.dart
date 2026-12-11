@@ -12,12 +12,18 @@ class AppAssets {
   static const String navMusicInactive = 'assets/icons/nav_music_inactive.svg';
   static const String navVideoActive = 'assets/icons/nav_video_active.svg';
   static const String navVideoInactive = 'assets/icons/nav_video_inactive.svg';
+  static const String navBluetoothActive =
+      'assets/icons/nav_bluetooth_active.svg';
+  static const String navBluetoothInactive =
+      'assets/icons/nav_bluetooth_inactive.svg';
   // Status Bar SVGs
   static const String statusUsb = 'assets/icons/status_usb.svg';
 
   // Home Hero Cards SVGs
   static const String cardMusicBadge = 'assets/icons/card_music_badge.svg';
   static const String cardVideoBadge = 'assets/icons/card_video_badge.svg';
+  static const String cardBluetoothBadge =
+      'assets/icons/card_bluetooth_badge.svg';
   static const String cardArrowRight = 'assets/icons/card_arrow_right.svg';
 
   // Standard Playback Dock SVGs
