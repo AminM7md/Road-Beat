@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,7 +12,6 @@ import '../../../../core/widgets/svg_icon.dart';
 import '../../../home/presentation/widgets/interactive_progress_bar.dart';
 import '../../../home/presentation/widgets/media_artwork_widget.dart';
 import '../../../music/presentation/view model/music_cubit.dart';
-import '../../../music/presentation/view model/music_state.dart';
 import '../../../music/presentation/widgets/music_cards.dart';
 import '../../../video/presentation/view model/video_cubit.dart';
 import '../view model/bluetooth_cubit.dart';
@@ -192,29 +193,8 @@ class BluetoothView extends StatelessWidget {
     return BlocBuilder<BluetoothCubit, BluetoothState>(
       builder: (context, state) {
         final compact = context.isCompact;
-        final musicTracks = context.select<MusicCubit, List<dynamic>>(
-          (c) => c.state.tracks,
-        );
-        String? fallbackLocalArt;
-        if ((state.artworkPath == null || state.artworkPath!.isEmpty) &&
-            state.title != null &&
-            state.title!.trim().isNotEmpty) {
-          final needle = state.title!.trim().toLowerCase();
-          for (final item in musicTracks) {
-            if (item.hasOwnArtwork == true &&
-                item.title.toString().trim().toLowerCase() == needle) {
-              fallbackLocalArt = item.artworkPath as String?;
-              break;
-            }
-          }
-        }
         final artwork = RepaintBoundary(
-          child: MediaArtworkWidget(
-            filePath: state.artworkPath ?? fallbackLocalArt,
-            type: MediaArtworkType.bluetooth,
-            titleSeed: state.title ?? state.deviceName ?? 'Bluetooth',
-            borderRadius: BorderRadius.circular(context.s(22)),
-          ),
+          child: _BluetoothMusicLine(isPlaying: state.isPlaying),
         );
 
         return Column(
@@ -285,6 +265,121 @@ class BluetoothView extends StatelessWidget {
   }
 }
 
+class _BluetoothMusicLine extends StatefulWidget {
+  const _BluetoothMusicLine({required this.isPlaying});
+
+  final bool isPlaying;
+
+  @override
+  State<_BluetoothMusicLine> createState() => _BluetoothMusicLineState();
+}
+
+class _BluetoothMusicLineState extends State<_BluetoothMusicLine>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    if (widget.isPlaying) _controller.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BluetoothMusicLine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPlaying && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!widget.isPlaying && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(context.s(22)),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF171B31), Color(0xFF10111D), Color(0xFF21152D)],
+          ),
+        ),
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) => CustomPaint(
+            painter: _BluetoothLinePainter(
+              phase: _controller.value * 2 * math.pi,
+              active: widget.isPlaying,
+              color: AppColors.accent,
+            ),
+            child: const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BluetoothLinePainter extends CustomPainter {
+  const _BluetoothLinePainter({
+    required this.phase,
+    required this.active,
+    required this.color,
+  });
+
+  final double phase;
+  final bool active;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final centerY = size.height / 2;
+    final amplitude = size.height * (active ? 0.23 : 0.07);
+    final path = Path();
+    for (var i = 0; i <= 72; i++) {
+      final x = size.width * i / 72;
+      final t = i / 72 * 2 * math.pi;
+      final envelope = 0.35 + 0.65 * math.sin(t / 2).abs();
+      final y = centerY + amplitude * envelope *
+          (0.62 * math.sin(t * 3 - phase) + 0.28 * math.sin(t * 7 + phase * 1.4));
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color.withValues(alpha: active ? 0.95 : 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = size.shortestSide * 0.006
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+    final centerPaint = Paint()..color = Colors.white.withValues(alpha: 0.06);
+    canvas.drawLine(Offset(0, centerY), Offset(size.width, centerY), centerPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _BluetoothLinePainter oldDelegate) =>
+      oldDelegate.phase != phase ||
+      oldDelegate.active != active ||
+      oldDelegate.color != color;
+}
+
 class _BluetoothHeader extends StatelessWidget {
   const _BluetoothHeader({required this.state});
 
@@ -295,7 +390,7 @@ class _BluetoothHeader extends StatelessWidget {
     final compact = context.isCompact;
     final btCubit = context.read<BluetoothCubit>();
     final statusLabel = state.isConnected
-        ? (state.deviceName ?? 'Phone Connected')
+        ? state.connectedDeviceLabel
         : (state.enabled ? 'No phone connected' : 'Bluetooth');
 
     Widget actionPill({
@@ -604,7 +699,9 @@ class _BluetoothInfoPanel extends StatelessWidget {
         Row(
           children: [
             Text(
-              formatDurationClock(state.position, padMinutes: true),
+              state.duration > Duration.zero
+                  ? formatDurationClock(state.position, padMinutes: true)
+                  : '--:--',
               style: TextStyle(
                 color: AppColors.textTime,
                 fontSize: context.fs(dense ? 11 : 13),
@@ -613,7 +710,9 @@ class _BluetoothInfoPanel extends StatelessWidget {
             ),
             const Spacer(),
             Text(
-              formatDurationClock(state.duration, padMinutes: true),
+              state.duration > Duration.zero
+                  ? formatDurationClock(state.duration, padMinutes: true)
+                  : '--:--',
               style: TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: context.fs(dense ? 11 : 13),
@@ -630,13 +729,6 @@ class _BluetoothInfoPanel extends StatelessWidget {
             return Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                AppIconButton(
-                  asset: AppAssets.npShuffle,
-                  iconSize: dense ? 18 : (tightButtons ? 22 : 28),
-                  size: dense ? 36 : (tightButtons ? 44 : 60),
-                  background: state.isShuffle ? AppColors.railActivePill : null,
-                  onTap: cubit.toggleShuffle,
-                ),
                 AppIconButton(
                   asset: AppAssets.npPrev,
                   iconSize: dense ? 18 : (tightButtons ? 22 : 28),
@@ -667,16 +759,6 @@ class _BluetoothInfoPanel extends StatelessWidget {
                   width: dense ? 44 : (tightButtons ? 52 : 76),
                   cornerRadius: dense ? 20 : (tightButtons ? 24 : 34),
                   onTap: cubit.playNext,
-                ),
-                AppIconButton(
-                  asset: AppAssets.npRepeat,
-                  iconSize: dense ? 18 : (tightButtons ? 22 : 28),
-                  size: dense ? 36 : (tightButtons ? 44 : 60),
-                  background: state.repeatMode != AudioRepeatMode.off
-                      ? AppColors.railActivePill
-                      : null,
-                  badge: state.repeatMode == AudioRepeatMode.one ? '1' : null,
-                  onTap: cubit.cycleRepeatMode,
                 ),
               ],
             );
@@ -720,7 +802,7 @@ class _ConnectedPhoneBlock extends StatelessWidget {
     final art = MediaArtworkWidget(
       filePath: state.artworkPath,
       type: MediaArtworkType.bluetooth,
-      titleSeed: state.deviceName ?? 'Phone',
+      titleSeed: state.connectedDeviceLabel,
       width: context.s(compact ? 48 : 64),
       height: context.s(compact ? 48 : 64),
       borderRadius: BorderRadius.circular(context.s(12)),
@@ -743,7 +825,7 @@ class _ConnectedPhoneBlock extends StatelessWidget {
           ),
         Text(
           state.isConnected
-              ? (state.deviceName ?? 'Bluetooth Phone')
+              ? state.connectedDeviceLabel
               : 'Tap to connect phone',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,

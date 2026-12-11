@@ -11,6 +11,8 @@ class BluetoothCubit extends Cubit<BluetoothState> {
   StreamSubscription<BluetoothAudioSnapshot>? _btSub;
   StreamSubscription<SystemVolumeSnapshot>? _volumeSub;
   Timer? _progressTimer;
+  final Stopwatch _positionClock = Stopwatch();
+  Duration _positionAnchor = Duration.zero;
 
   BluetoothCubit({SystemDeviceService? systemDevice})
     : _systemDevice =
@@ -82,7 +84,15 @@ class BluetoothCubit extends Cubit<BluetoothState> {
         repeatMode: AudioRepeatMode.fromStorage(snap.repeatMode),
       ),
     );
+    _anchorPosition(state.position);
     _syncProgressTimer();
+  }
+
+  void _anchorPosition(Duration position) {
+    _positionAnchor = position;
+    _positionClock
+      ..reset()
+      ..start();
   }
 
   void _syncProgressTimer() {
@@ -91,17 +101,19 @@ class BluetoothCubit extends Cubit<BluetoothState> {
     if (!shouldTick) {
       _progressTimer?.cancel();
       _progressTimer = null;
+      _positionClock.stop();
       return;
     }
     if (_progressTimer != null && _progressTimer!.isActive) return;
-    _progressTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+    _anchorPosition(state.position);
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (isClosed || !state.isPlaying || state.duration <= Duration.zero) {
         _progressTimer?.cancel();
         _progressTimer = null;
         return;
       }
-      final stepMs = (500 * state.playbackSpeed).round();
-      final nextMs = (state.position.inMilliseconds + stepMs).clamp(
+      final elapsedMs = (_positionClock.elapsedMilliseconds * state.playbackSpeed).round();
+      final nextMs = (_positionAnchor.inMilliseconds + elapsedMs).clamp(
         0,
         state.duration.inMilliseconds,
       );
@@ -112,6 +124,7 @@ class BluetoothCubit extends Cubit<BluetoothState> {
   Future<void> togglePlayPause() async {
     final targetPlaying = !state.isPlaying;
     emit(state.copyWith(isPlaying: targetPlaying));
+    if (targetPlaying) _anchorPosition(state.position);
     _syncProgressTimer();
     await _systemDevice.sendBluetoothCommand(targetPlaying ? 'play' : 'pause');
   }
@@ -141,6 +154,7 @@ class BluetoothCubit extends Cubit<BluetoothState> {
         ? position.inMilliseconds.clamp(0, state.duration.inMilliseconds)
         : position.inMilliseconds.clamp(0, 86400000);
     emit(state.copyWith(position: Duration(milliseconds: clampedMs)));
+    _anchorPosition(Duration(milliseconds: clampedMs));
     await _systemDevice.sendBluetoothCommand('seek', positionMs: clampedMs);
   }
 

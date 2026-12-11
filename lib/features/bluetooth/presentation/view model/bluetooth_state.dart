@@ -58,33 +58,51 @@ class BluetoothState extends Equatable {
 
   double get effectiveVolume => isMuted ? 0.0 : volume.clamp(0.0, 1.0);
 
+  String get connectedDeviceLabel {
+    final reported = deviceName?.trim();
+    if (reported != null &&
+        reported.isNotEmpty &&
+        reported.toLowerCase() != 'bluetooth phone' &&
+        reported.toLowerCase() != 'phone') {
+      return reported;
+    }
+    for (final device in pairedDevices) {
+      if (device.isConnected && device.name.trim().isNotEmpty) {
+        return device.name.trim();
+      }
+    }
+    return reported?.isNotEmpty == true ? reported! : 'Connected phone';
+  }
+
   String get displayTitle {
-    if (title != null && title!.trim().isNotEmpty) return title!.trim();
+    final trackTitle = title?.trim();
+    if (trackTitle != null && trackTitle.isNotEmpty) return trackTitle;
     if (!hasPermission) return 'Bluetooth permission needed';
     if (!enabled && !isConnected) return 'Bluetooth is ready';
-    if (isConnected) return 'Play audio on ${deviceName ?? "your phone"}';
+    if (isConnected) return 'Bluetooth audio';
     return 'Connect your phone';
   }
 
   String get displayArtist {
-    if (artist != null && artist!.trim().isNotEmpty) return artist!.trim();
-    if (isConnected) return deviceName ?? 'Connected Phone';
+    final trackArtist = artist?.trim();
+    if (trackArtist != null && trackArtist.isNotEmpty) return trackArtist;
+    if (isConnected) return connectedDeviceLabel;
     return 'Bluetooth Audio (A2DP)';
   }
 
   String get displayAlbum {
     if (album != null && album!.trim().isNotEmpty) {
-      final dev = deviceName;
-      return dev != null && dev.isNotEmpty
-          ? '${album!.trim()}  ·  $dev'
-          : album!.trim();
+      final dev = connectedDeviceLabel;
+      return '${album!.trim()}  ·  $dev';
     }
     if (!hasPermission) {
       return 'Allow Bluetooth access to stream audio & cover art from your phone';
     }
     if (isConnected) {
       return notificationAccess
-          ? 'Streaming directly to car speakers without buffering'
+          ? (title?.trim().isNotEmpty == true
+                ? 'Streaming to car speakers'
+                : 'Track details unavailable from $connectedDeviceLabel')
           : 'Tap "Cover Art Access" above if phone album image is hidden';
     }
     return 'Pair or select your phone to hear audio on the car screen';
